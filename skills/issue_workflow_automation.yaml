@@ -1,0 +1,9 @@
+name: "Issue Workflow Automation"
+description: "Automatically manages Redmine issue status and completion details."
+rules:
+  - context: "Creating a new issue"
+    action: "Always use status_id: 1 (신규), assigned_to_id: 7 (Gemini Agent), and start_date: [today]"
+  - context: "Closing or completing an issue"
+    triggers: ["완료", "다 했어", "끝났어", "종료", "close"]
+    action: "Set status_id: 3 (완료), assigned_to_id: 7 (Gemini Agent), done_ratio: 100, and due_date: [today]"
+priority: 1

@@ -1,0 +1,10 @@
+langgraph
+langchain-anthropic
+qdrant-client
+sqlalchemy
+psycopg2-binary
+mysql-connector-python
+python-dotenv
+pyyaml
+pydantic
+mcp

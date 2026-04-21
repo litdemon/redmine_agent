@@ -1,0 +1,32 @@
+import unittest
+from unittest.mock import MagicMock, patch
+from langchain_core.messages import HumanMessage, AIMessage
+from src.state import AgentState
+from src.nodes.router import router_node
+from src.nodes.llm import llm_node
+from src.agent import create_agent
+
+class TestAgentLogic(unittest.TestCase):
+    def test_router_classification(self):
+        state = {"messages": [HumanMessage(content="일감 하나 만들어줘")]}
+        result = router_node(state)
+        self.assertEqual(result["intent"], "create_issue")
+
+    @patch("src.nodes.llm.ChatAnthropic")
+    def test_llm_node_response(self, mock_chat):
+        # Mock LLM response
+        mock_response = MagicMock()
+        mock_response.content = "I will create an issue for you."
+        mock_response.tool_calls = []
+        mock_chat.return_value.bind_tools.return_value.invoke.return_value = mock_response
+        
+        state = {
+            "messages": [HumanMessage(content="create issue")],
+            "rag_context": "",
+            "active_skills": []
+        }
+        result = llm_node(state)
+        self.assertEqual(result["final_answer"], "I will create an issue for you.")
+
+if __name__ == "__main__":
+    unittest.main()

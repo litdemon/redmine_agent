@@ -1,0 +1,55 @@
+import os
+import asyncio
+import yaml
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from langchain_core.messages import ToolMessage
+from src.state import AgentState
+
+async def call_mcp_tool(server_name, tool_name, tool_args):
+    # Load config to find the server
+    config_path = "config/mcp_config.yaml"
+    with open(config_path, "r") as f:
+        config = yaml.safe_load(f)
+    
+    server_config = next((s for s in config['mcp_servers'] if s['name'] == server_name), None)
+    if not server_config:
+        return f"Server {server_name} not configured."
+
+    server_params = StdioServerParameters(
+        command=server_config['command'],
+        args=server_config['args'],
+        env={**os.environ, **server_config.get('env', {})}
+    )
+
+    async with stdio_client(server_params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            result = await session.call_tool(tool_name, tool_args)
+            return result.content
+
+def tool_executor_node(state: AgentState):
+    tool_calls = state.get("tool_calls", [])
+    results = []
+    messages = []
+    
+    for call in tool_calls:
+        # For MCP, we assume tool names might include server info or we default to redmine-mcp
+        tool_name = call["name"]
+        tool_args = call["args"]
+        
+        # In this refactored version, we route all redmine_* calls to the redmine-mcp server
+        # We need to map LangChain tool names back to MCP tool names if they differ
+        # For simplicity, we'll call the MCP client here
+        try:
+            # Running async in sync node for simple illustration
+            # In production, use an async LangGraph or a better runner
+            content = asyncio.run(call_mcp_tool("redmine-mcp", tool_name, tool_args))
+            results.append(content)
+            messages.append(ToolMessage(content=str(content), tool_call_id=call["id"]))
+        except Exception as e:
+            error_msg = f"Error calling MCP tool {tool_name}: {e}"
+            results.append(error_msg)
+            messages.append(ToolMessage(content=error_msg, tool_call_id=call["id"]))
+            
+    return {"tool_results": results, "messages": messages, "tool_calls": []}

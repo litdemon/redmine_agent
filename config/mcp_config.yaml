@@ -1,0 +1,8 @@
+mcp_servers:
+  - name: "redmine-mcp"
+    command: "npx"
+    args: ["-y", "@itdemon/mcp-for-redmine"]
+    env:
+      REDMINE_URL: "http://localhost:3000"
+      REDMINE_API_KEY: "your_api_key"
+    enabled: true
