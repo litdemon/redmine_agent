@@ -13,3 +13,4 @@ fastapi
 uvicorn
 apscheduler
 redminelib
+tenacity
