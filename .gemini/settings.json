@@ -1,0 +1,12 @@
+{
+    "mcpServers": {
+        "mcp-for-redmine": {
+            "env": {
+                "REDMINE_BASE_URL": "https://projects.toybox7.net",
+                "REDMINE_API_KEY": "8da63e49efddc7d946400ba5f1d97fcce046ae67"
+            },
+            "command": "npx",
+            "args": ["-y", "@chspower1/mcp-for-redmine@latest"]
+        }
+    }
+}
