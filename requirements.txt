@@ -1,5 +1,6 @@
 langgraph
 langchain-anthropic
+langchain-google-genai
 qdrant-client
 sqlalchemy
 psycopg2-binary
@@ -8,3 +9,6 @@ python-dotenv
 pyyaml
 pydantic
 mcp
+fastapi
+uvicorn
+apscheduler

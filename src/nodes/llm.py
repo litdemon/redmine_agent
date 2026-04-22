@@ -42,10 +42,13 @@ def load_system_prompt():
             return f.read()
     return "You are a Redmine Task Management Agent. Use the provided MCP tools to interact with Redmine."
 
+from src.factory.llm_factory import get_llm
+
 def llm_node(state: AgentState):
-    llm = ChatAnthropic(model="claude-3-5-sonnet-20240620", anthropic_api_key=os.getenv("ANTHROPIC_API_KEY"))
+    llm = get_llm()
     
     system_prompt = load_system_prompt()
+
     if state.get("rag_context"):
         system_prompt += f"\n\nContext:\n{state['rag_context']}"
     

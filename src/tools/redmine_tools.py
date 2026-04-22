@@ -1,37 +1,6 @@
-from langchain_core.tools import tool
-from src.db import RedmineDB
-
-db = RedmineDB()
-
-@tool
-def create_redmine_issue(project_id: int, subject: str, description: str, assigned_to_id: int = None, status_id: int = 1, priority_id: int = 1):
-    """Creates a new issue in Redmine."""
-    issue_id = db.create_issue(project_id, subject, description, assigned_to_id, status_id, priority_id)
-    return f"Successfully created issue #{issue_id}"
-
-@tool
-def query_redmine_issues(assigned_to_id: int = None, status_id: int = None):
-    """Queries issues from Redmine based on assignee or status."""
-    issues = db.get_issues(assigned_to_id, status_id)
-    if not issues:
-        return "No issues found."
-    return str(issues)
-
-@tool
-def update_redmine_issue_status(issue_id: int, status_id: int):
-    """Updates the status of an existing Redmine issue."""
-    db.update_issue_status(issue_id, status_id)
-    return f"Successfully updated issue #{issue_id} status to {status_id}"
-
-@tool
-def get_unassigned_redmine_issues():
-    """Retrieves all unassigned or NEW issues from Redmine."""
-    issues = db.get_unassigned_issues()
-    if not issues:
-        return "No unassigned issues found."
-    return str(issues)
-
+import os
 import yaml
+from langchain_core.tools import tool
 
 @tool
 def save_skill(name: str, description: str, actions: str):

@@ -28,28 +28,39 @@ async def call_mcp_tool(server_name, tool_name, tool_args):
             result = await session.call_tool(tool_name, tool_args)
             return result.content
 
+from src.tools.redmine_tools import save_skill
+from src.tools.schedule_tools import manage_schedule
+
+# Map of tool names to actual tool functions
+BUILTIN_TOOLS = {
+    "save_skill": save_skill,
+    "manage_schedule": manage_schedule
+}
+
 def tool_executor_node(state: AgentState):
     tool_calls = state.get("tool_calls", [])
     results = []
     messages = []
     
     for call in tool_calls:
-        # For MCP, we assume tool names might include server info or we default to redmine-mcp
         tool_name = call["name"]
         tool_args = call["args"]
         
-        # In this refactored version, we route all redmine_* calls to the redmine-mcp server
-        # We need to map LangChain tool names back to MCP tool names if they differ
-        # For simplicity, we'll call the MCP client here
         try:
-            # Running async in sync node for simple illustration
-            # In production, use an async LangGraph or a better runner
-            content = asyncio.run(call_mcp_tool("redmine-mcp", tool_name, tool_args))
+            if tool_name in BUILTIN_TOOLS:
+                # Execute built-in tool
+                content = BUILTIN_TOOLS[tool_name].invoke(tool_args)
+            else:
+                # Execute MCP tool (Assume Redmine for everything else or extend as needed)
+                # Note: The tool names should match the MCP tool names
+                content = asyncio.run(call_mcp_tool("redmine-mcp", tool_name, tool_args))
+            
             results.append(content)
             messages.append(ToolMessage(content=str(content), tool_call_id=call["id"]))
         except Exception as e:
-            error_msg = f"Error calling MCP tool {tool_name}: {e}"
+            error_msg = f"Error calling tool {tool_name}: {e}"
             results.append(error_msg)
             messages.append(ToolMessage(content=error_msg, tool_call_id=call["id"]))
             
     return {"tool_results": results, "messages": messages, "tool_calls": []}
+
