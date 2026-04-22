@@ -1,4 +1,5 @@
 import os
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, BackgroundTasks
 from pydantic import BaseModel
 import uvicorn
@@ -8,8 +9,6 @@ from src.agent import agent
 from langchain_core.messages import HumanMessage
 
 load_dotenv()
-
-app = FastAPI(title="Redmine Task Management Agent API")
 
 # Helper to run agent
 def run_agent_task(user_input: str, user_id: str = "1"):
@@ -35,9 +34,10 @@ def daily_report_job():
         print(f"[Scheduler] Running daily report for Project ID: {pid}")
         run_agent_task(f"Project ID {pid}의 현재 진행 상황을 요약해서 보고해줘.")
 
-# Register fixed job on startup
-@app.on_event("startup")
-async def startup_event():
+# Lifespan context manager for startup and shutdown events
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup logic
     scheduler_manager.add_job(
         daily_report_job, 
         'cron', 
@@ -46,6 +46,11 @@ async def startup_event():
         minute=0
     )
     print("Scheduler started and fixed 9am job registered.")
+    yield
+    # Shutdown logic (optional)
+    print("Scheduler shutdown.")
+
+app = FastAPI(title="Redmine Task Management Agent API", lifespan=lifespan)
 
 @app.post("/webhook/redmine")
 async def redmine_webhook(request: Request, background_tasks: BackgroundTasks):
@@ -69,6 +74,6 @@ async def redmine_webhook(request: Request, background_tasks: BackgroundTasks):
 def health_check():
     return {"status": "ok", "jobs": scheduler_manager.list_jobs()}
 
-if __name__ == "__main__":
+def start_server():
     port = int(os.getenv("SERVER_PORT", 8000))
     uvicorn.run(app, host="0.0.0.0", port=port)
