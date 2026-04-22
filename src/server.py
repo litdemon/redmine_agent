@@ -1,54 +1,37 @@
 import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, BackgroundTasks
-from pydantic import BaseModel
 import uvicorn
 from dotenv import load_dotenv
 from src.scheduler import scheduler_manager
-from src.agent import agent
-from langchain_core.messages import HumanMessage
+from src.jobs import daily_report_job, on_webhook_issue_created
 
 load_dotenv()
-
-# Helper to run agent
-def run_agent_task(user_input: str, user_id: str = "1"):
-    state = {
-        "messages": [HumanMessage(content=user_input)],
-        "user_id": user_id,
-        "intent": "",
-        "tool_calls": [],
-        "tool_results": [],
-        "rag_context": "",
-        "active_skills": [],
-        "error": None,
-        "final_answer": None
-    }
-    result = agent.invoke(state)
-    print(f"[Agent Response] {result.get('final_answer')}")
-    return result
-
-# 09:00 Fixed Report Job
-def daily_report_job():
-    project_ids = os.getenv("REPORT_PROJECT_IDS", "2").split(",")
-    for pid in project_ids:
-        print(f"[Scheduler] Running daily report for Project ID: {pid}")
-        run_agent_task(f"Project ID {pid}의 현재 진행 상황을 요약해서 보고해줘.")
 
 # Lifespan context manager for startup and shutdown events
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup logic
-    scheduler_manager.add_job(
-        daily_report_job, 
-        'cron', 
-        'daily_9am_report', 
-        hour=9, 
-        minute=0
-    )
-    print("Scheduler started and fixed 9am job registered.")
+    try:
+        scheduler_manager.add_job(
+            daily_report_job, 
+            'cron', 
+            'daily_9am_report', 
+            hour=9, 
+            minute=0
+        )
+        print("✅ Scheduler started and fixed 9am job registered.")
+    except Exception as e:
+        print(f"⚠️ Scheduler job registration failed: {e}")
+    
     yield
-    # Shutdown logic (optional)
-    print("Scheduler shutdown.")
+    
+    # Shutdown logic
+    try:
+        scheduler_manager.scheduler.shutdown()
+        print("✅ Scheduler shutdown completed.")
+    except Exception as e:
+        print(f"⚠️ Scheduler shutdown error: {e}")
 
 app = FastAPI(title="Redmine Task Management Agent API", lifespan=lifespan)
 
@@ -64,9 +47,8 @@ async def redmine_webhook(request: Request, background_tasks: BackgroundTasks):
         issue_id = issue.get("id")
         subject = issue.get("subject")
         
-        # Run agent in background to process the new issue
-        prompt = f"새로운 이슈가 생성되었습니다: #{issue_id} {subject}. 내용을 분석하고 필요한 조치를 취해줘."
-        background_tasks.add_task(run_agent_task, prompt)
+        # Run job in background
+        background_tasks.add_task(on_webhook_issue_created, issue_id, subject)
         
     return {"status": "accepted"}
 
