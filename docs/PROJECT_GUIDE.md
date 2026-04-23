@@ -10,7 +10,7 @@ The agent is implemented as a state machine using `LangGraph`.
 2. **RAG (`rag_node`)**: Retrieves relevant context from Qdrant Vector DB (past issues, docs).
 3. **Skill Loader (`skill_loader_node`)**: Loads custom business logic from `skills/*.yaml`.
 4. **MCP Loader (`mcp_loader_node`)**: Dynamically loads external tools via `config/mcp_config.yaml`.
-5. **LLM (`llm_node`)**: Processed by Anthropic Claude to generate tool calls or final answers.
+5. **LLM (`llm_node`)**: Processed by the configured LLM (Google Gemini or Anthropic Claude) to generate tool calls or final answers.
 6. **Tool Executor (`tool_executor_node`)**: Executes DB operations or other tools.
 7. **Alert (`alert_node`)**: Specifically handles unassigned or overdue issue detection.
 
@@ -32,9 +32,15 @@ Supports dynamic tool expansion. Configuration is managed in `config/mcp_config.
 Uses **Qdrant** to store and retrieve knowledge, helping the agent provide smarter responses based on historical data.
 
 ## 🚀 Getting Started
-- **Entry Point**: `src/main.py` (CLI Interface)
+- **Entry Point**: `app.py` (CLI / Server / Setup modes)
 - **Configuration**: `.env` for API keys and DB credentials.
 - **Dependencies**: `requirements.txt` includes LangGraph, LangChain, Qdrant, SQLAlchemy.
+
+```bash
+python3 app.py              # CLI mode (default)
+python3 app.py --mode server  # Server mode
+python3 app.py --mode setup   # Setup guide
+```
 
 ## 📁 Directory Structure
 - `src/nodes/`: individual logic steps of the LangGraph.

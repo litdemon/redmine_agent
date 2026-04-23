@@ -17,14 +17,21 @@ A LangGraph-based AI agent that manages Redmine tasks using natural language.
    ```
 3. **Configure Environment:**
    - Copy `.env.example` to `.env`.
-   - Fill in your `ANTHROPIC_API_KEY` and Redmine DB credentials.
+   - Fill in your `GEMINI_API_KEY` (or `ANTHROPIC_API_KEY`) and Redmine credentials.
 4. **Run Qdrant (Optional for RAG):**
    ```bash
    docker-compose up -d
    ```
 5. **Start the Agent:**
    ```bash
-   python3 src/main.py
+   # CLI mode (default)
+   python3 app.py
+
+   # Server mode
+   python3 app.py --mode server
+
+   # Setup guide
+   python3 app.py --mode setup
    ```
 
 ## Project Structure

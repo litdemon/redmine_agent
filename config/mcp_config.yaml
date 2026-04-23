@@ -3,6 +3,6 @@ mcp_servers:
     command: "npx"
     args: ["-y", "@chspower1/mcp-for-redmine@latest"]
     env:
-      REDMINE_URL: "http://projects.toybox7.net"
-      REDMINE_API_KEY: "0ef8bf28f839e5dd772aeef982ccf555e5c058bd"
+      REDMINE_URL: "${REDMINE_URL}"
+      REDMINE_API_KEY: "${REDMINE_API_KEY}"
     enabled: true
