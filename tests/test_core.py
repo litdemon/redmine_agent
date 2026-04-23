@@ -9,12 +9,35 @@ from src.setup_handler import check_missing_vars
 
 
 class TestRouterNode(unittest.TestCase):
-    """router_node 의도 분류 테스트"""
+    """router_node 의도 분류 테스트 (Groq LLM + 키워드 fallback)"""
 
     def _make_state(self, text: str) -> dict:
         return {"messages": [HumanMessage(content=text)]}
 
-    # 한국어 키워드
+    # --- Groq 경로 (GROQ_API_KEY 설정 시) ---
+
+    @patch.dict(os.environ, {"GROQ_API_KEY": "test-groq-key"})
+    @patch("src.nodes.router._classify_with_groq")
+    def test_groq_path_used_when_key_present(self, mock_groq):
+        mock_groq.return_value = "create_issue"
+        result = router_node(self._make_state("뭔가 만들어줘"))
+        mock_groq.assert_called_once()
+        self.assertEqual(result["intent"], "create_issue")
+
+    @patch.dict(os.environ, {"GROQ_API_KEY": "test-groq-key"})
+    @patch("src.nodes.router._classify_with_groq", side_effect=Exception("API error"))
+    def test_groq_fallback_to_keywords_on_error(self, mock_groq):
+        result = router_node(self._make_state("이슈 조회해줘"))
+        mock_groq.assert_called_once()
+        self.assertEqual(result["intent"], "query_issue")
+
+    @patch.dict(os.environ, {"GROQ_API_KEY": ""})
+    def test_keyword_path_used_when_no_key(self):
+        result = router_node(self._make_state("일감 만들어줘"))
+        self.assertEqual(result["intent"], "create_issue")
+
+    # --- 키워드 경로 (GROQ_API_KEY 미설정) ---
+
     def test_create_issue_korean(self):
         self.assertEqual(router_node(self._make_state("일감 하나 만들어줘"))["intent"], "create_issue")
 
@@ -27,7 +50,6 @@ class TestRouterNode(unittest.TestCase):
     def test_check_unassigned_korean(self):
         self.assertEqual(router_node(self._make_state("미할당 이슈 확인해줘"))["intent"], "check_unassigned")
 
-    # 영어 키워드
     def test_create_issue_english(self):
         self.assertEqual(router_node(self._make_state("create new issue"))["intent"], "create_issue")
 
@@ -40,7 +62,6 @@ class TestRouterNode(unittest.TestCase):
     def test_check_unassigned_english(self):
         self.assertEqual(router_node(self._make_state("check unassigned tasks"))["intent"], "check_unassigned")
 
-    # 미매칭
     def test_unknown_intent(self):
         self.assertEqual(router_node(self._make_state("안녕하세요"))["intent"], "unknown")
 
