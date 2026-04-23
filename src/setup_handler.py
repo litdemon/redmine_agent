@@ -71,7 +71,7 @@ def print_rule_based_guide():
     print("""
 🔹 Google Gemini (추천)
    - LLM_PROVIDER=google
-   - LLM_MODEL=gemini-1.5-flash
+   - LLM_MODEL=gemini-2.0-flash
    - GEMINI_API_KEY=<your_api_key>
    - 획득: https://aistudio.google.com/apikey
 

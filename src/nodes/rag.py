@@ -10,7 +10,13 @@ def rag_node(state: AgentState):
     qdrant_api_key = os.getenv("QDRANT_API_KEY")
     
     try:
-        client = QdrantClient(url=qdrant_url, api_key=qdrant_api_key)
+        # For local development with HTTP, suppress API key warning
+        # Use verify=False for HTTP connections to avoid SSL warnings
+        client = QdrantClient(
+            url=qdrant_url, 
+            api_key=qdrant_api_key if qdrant_api_key else None,
+            prefer_grpc=False
+        )
         
         # Get last user message for search
         last_message = state['messages'][-1].content

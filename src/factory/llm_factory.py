@@ -75,9 +75,9 @@ def get_fallback_model():
     # 현재 모델이 gemini-3-flash라면 gemini-1.5-flash로 전환
     current_model = os.getenv("LLM_MODEL", "").lower()
     if "gemini-3" in current_model or "gemini-2" in current_model:
-        print("Switching to fallback model: gemini-1.5-flash")
+        print("Switching to fallback model: gemini-2.0-flash")
         return ChatGoogleGenerativeAI(
-            model="gemini-1.5-flash",
+            model="gemini-2.0-flash",
             google_api_key=os.getenv("GEMINI_API_KEY"),
             convert_system_message_to_human=True
         )
@@ -91,7 +91,7 @@ def get_llm():
     if provider == "google":
         try:
             llm = ChatGoogleGenerativeAI(
-                model=model_name or "gemini-1.5-flash",
+                model=model_name or "gemini-2.0-flash",
                 google_api_key=os.getenv("GEMINI_API_KEY"),
                 convert_system_message_to_human=True
             )

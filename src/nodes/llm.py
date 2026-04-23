@@ -65,4 +65,14 @@ def llm_node(state: AgentState):
     if hasattr(response, "tool_calls") and response.tool_calls:
         return {"tool_calls": response.tool_calls, "messages": [response]}
     
-    return {"final_answer": response.content, "messages": [response]}
+    # Convert response.content to string if it's a list (MessageContent format)
+    content = response.content
+    if isinstance(content, list):
+        content = ''.join(
+            item.get('text', '') if isinstance(item, dict) else str(item)
+            for item in content
+        )
+    else:
+        content = str(content) if content else ''
+    
+    return {"final_answer": content, "messages": [response]}
