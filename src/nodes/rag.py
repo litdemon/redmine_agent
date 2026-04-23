@@ -15,7 +15,8 @@ def rag_node(state: AgentState):
         client = QdrantClient(
             url=qdrant_url, 
             api_key=qdrant_api_key if qdrant_api_key else None,
-            prefer_grpc=False
+            prefer_grpc=False,
+            verify=False
         )
         
         # Get last user message for search
