@@ -5,7 +5,7 @@ from pydantic import BaseModel
 import uvicorn
 from dotenv import load_dotenv
 from src.scheduler import scheduler_manager
-from src.jobs import daily_report_job, on_webhook_issue_created
+from src.jobs import daily_report_job, on_webhook_issue_created, on_webhook_issue_updated, on_webhook_issue_closed
 
 load_dotenv()
 
@@ -49,19 +49,23 @@ app = FastAPI(title="Redmine Task Management Agent API", lifespan=lifespan)
 @app.post("/webhook/redmine")
 async def redmine_webhook(request: Request, background_tasks: BackgroundTasks):
     payload = await request.json()
-    print(f"Received webhook: {payload.get('payload', {}).get('action')}")
-    
-    # Check for issue opened action
     inner_payload = payload.get("payload", {})
-    if inner_payload.get("action") == "opened":
-        issue = inner_payload.get("issue", {})
-        issue_id = issue.get("id")
-        subject = issue.get("subject")
-        
-        # Run job in background
+    action = inner_payload.get("action")
+    issue = inner_payload.get("issue", {})
+    issue_id = issue.get("id")
+    subject = issue.get("subject", "")
+
+    print(f"Received webhook: action={action} issue=#{issue_id}")
+
+    if action == "opened":
         background_tasks.add_task(on_webhook_issue_created, issue_id, subject)
-        
-    return {"status": "accepted"}
+    elif action == "updated":
+        journal = inner_payload.get("journal", {})
+        background_tasks.add_task(on_webhook_issue_updated, issue_id, subject, journal)
+    elif action == "closed":
+        background_tasks.add_task(on_webhook_issue_closed, issue_id, subject)
+
+    return {"status": "accepted", "action": action, "issue_id": issue_id}
 
 @app.post("/prompt", response_model=PromptResponse)
 async def handle_user_prompt(request: PromptRequest):

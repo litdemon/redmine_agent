@@ -1,0 +1,106 @@
+"""
+통합 테스트: Gemini + Scheduler + Webhook 전체 플로우 검증
+실제 외부 서비스(LLM, Redmine) 호출 없이 모킹으로 end-to-end 경로를 확인합니다.
+"""
+import unittest
+from unittest.mock import patch, MagicMock, AsyncMock
+from langchain_core.messages import HumanMessage
+
+
+class TestWebhookFlow(unittest.TestCase):
+    """Webhook → jobs → Agent 흐름 검증"""
+
+    @patch("src.jobs.run_agent_task")
+    def test_on_webhook_issue_created(self, mock_run):
+        from src.jobs import on_webhook_issue_created
+        on_webhook_issue_created("42", "서버 오류 발생")
+        mock_run.assert_called_once()
+        prompt = mock_run.call_args[0][0]
+        self.assertIn("42", prompt)
+        self.assertIn("서버 오류 발생", prompt)
+
+    @patch("src.jobs.run_agent_task")
+    def test_on_webhook_issue_updated_with_changes(self, mock_run):
+        from src.jobs import on_webhook_issue_updated
+        journal = {"details": [{"property": "attr", "name": "status_id", "old_value": "1", "new_value": "2"}]}
+        on_webhook_issue_updated("42", "서버 오류", journal)
+        mock_run.assert_called_once()
+        prompt = mock_run.call_args[0][0]
+        self.assertIn("42", prompt)
+        self.assertIn("status_id", prompt)
+
+    @patch("src.jobs.run_agent_task")
+    def test_on_webhook_issue_closed(self, mock_run):
+        from src.jobs import on_webhook_issue_closed
+        on_webhook_issue_closed("42", "서버 오류")
+        mock_run.assert_called_once()
+        prompt = mock_run.call_args[0][0]
+        self.assertIn("완료", prompt)
+
+
+class TestSchedulerFlow(unittest.TestCase):
+    """Scheduler → jobs → Agent 흐름 검증"""
+
+    @patch("src.jobs.run_agent_task")
+    @patch.dict("os.environ", {"REPORT_PROJECT_IDS": "2,3"})
+    def test_daily_report_job_multiple_projects(self, mock_run):
+        from src.jobs import daily_report_job
+        daily_report_job()
+        self.assertEqual(mock_run.call_count, 2)
+        prompts = [call[0][0] for call in mock_run.call_args_list]
+        self.assertTrue(any("2" in p for p in prompts))
+        self.assertTrue(any("3" in p for p in prompts))
+
+    @patch("src.jobs.run_agent_task")
+    @patch.dict("os.environ", {"REPORT_PROJECT_IDS": "2"})
+    def test_daily_report_job_single_project(self, mock_run):
+        from src.jobs import daily_report_job
+        daily_report_job()
+        mock_run.assert_called_once()
+
+
+class TestAgentEndToEnd(unittest.TestCase):
+    """run_agent_task → agent.invoke 전체 경로 검증"""
+
+    @patch("src.nodes.llm.get_llm")
+    @patch("src.nodes.rag.QdrantClient")
+    def test_run_agent_task_returns_answer(self, mock_qdrant, mock_get_llm):
+        from langchain_core.messages import AIMessage
+
+        mock_qdrant.return_value.get_collections.return_value.collections = []
+
+        mock_llm = MagicMock()
+        mock_llm.bind_tools.return_value.invoke.return_value = AIMessage(
+            content="현재 진행 중인 이슈는 3개입니다."
+        )
+        mock_get_llm.return_value = mock_llm
+
+        from src.jobs import run_agent_task
+        result = run_agent_task("프로젝트 현황 요약해줘")
+        self.assertEqual(result.get("final_answer"), "현재 진행 중인 이슈는 3개입니다.")
+
+    @patch("src.nodes.llm.get_llm")
+    @patch("src.nodes.rag.QdrantClient")
+    def test_run_agent_task_with_tool_calls(self, mock_qdrant, mock_get_llm):
+        from langchain_core.messages import AIMessage, ToolMessage
+
+        mock_qdrant.return_value.get_collections.return_value.collections = []
+
+        mock_llm = MagicMock()
+        # 1차 호출: tool_calls 포함 AIMessage
+        first_response = AIMessage(
+            content="",
+            tool_calls=[{"name": "issues_list", "args": {"project_id": "2"}, "id": "call_1", "type": "tool_call"}]
+        )
+        # 2차 호출: 최종 답변
+        second_response = AIMessage(content="이슈 목록을 조회했습니다.")
+        mock_llm.bind_tools.return_value.invoke.side_effect = [first_response, second_response]
+        mock_get_llm.return_value = mock_llm
+
+        from src.jobs import run_agent_task
+        result = run_agent_task("이슈 목록 조회해줘")
+        self.assertEqual(result.get("final_answer"), "이슈 목록을 조회했습니다.")
+
+
+if __name__ == "__main__":
+    unittest.main()

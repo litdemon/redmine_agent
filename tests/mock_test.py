@@ -12,14 +12,15 @@ class TestAgentLogic(unittest.TestCase):
         result = router_node(state)
         self.assertEqual(result["intent"], "create_issue")
 
-    @patch("src.nodes.llm.ChatAnthropic")
-    def test_llm_node_response(self, mock_chat):
-        # Mock LLM response
-        mock_response = MagicMock()
-        mock_response.content = "I will create an issue for you."
-        mock_response.tool_calls = []
-        mock_chat.return_value.bind_tools.return_value.invoke.return_value = mock_response
-        
+    @patch("src.nodes.llm.get_llm")
+    def test_llm_node_response(self, mock_get_llm):
+        from langchain_core.messages import AIMessage
+        mock_llm = MagicMock()
+        mock_llm.bind_tools.return_value.invoke.return_value = AIMessage(
+            content="I will create an issue for you."
+        )
+        mock_get_llm.return_value = mock_llm
+
         state = {
             "messages": [HumanMessage(content="create issue")],
             "rag_context": "",

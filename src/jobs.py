@@ -31,3 +31,18 @@ def on_webhook_issue_created(issue_id: str, subject: str):
     """새로운 이슈 생성 시 실행되는 작업"""
     prompt = f"새로운 이슈가 생성되었습니다: #{issue_id} {subject}. 내용을 분석하고 필요한 조치를 취해줘."
     run_agent_task(prompt)
+
+def on_webhook_issue_updated(issue_id: str, subject: str, journal: dict):
+    """이슈 업데이트 시 실행되는 작업"""
+    changes = journal.get("details", [])
+    change_summary = ", ".join(
+        f"{c.get('name')}: {c.get('old_value')} → {c.get('new_value')}"
+        for c in changes if c.get("property") == "attr"
+    ) or "내용 변경"
+    prompt = f"이슈 #{issue_id} '{subject}'가 업데이트되었습니다. 변경사항: {change_summary}. 추가 조치가 필요한지 확인해줘."
+    run_agent_task(prompt)
+
+def on_webhook_issue_closed(issue_id: str, subject: str):
+    """이슈 완료 시 실행되는 작업"""
+    prompt = f"이슈 #{issue_id} '{subject}'가 완료 처리되었습니다. 관련된 후속 작업이나 문서화가 필요한지 확인해줘."
+    run_agent_task(prompt)
