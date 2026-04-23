@@ -1,3 +1,7 @@
+# STATUS: MVP — skills/*.yaml의 규칙을 시스템 프롬프트 문자열로 주입합니다.
+# 현재 동작: YAML의 name/description/actions 필드를 단순 텍스트로 변환
+# TODO: 조건(trigger) 기반 동적 로딩, 우선순위 처리 구현 필요
+
 import os
 import yaml
 from src.state import AgentState

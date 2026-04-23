@@ -9,6 +9,10 @@ A LangGraph-based AI agent that manages Redmine tasks using natural language.
 - **RAG Capability:** Context-aware responses using Qdrant Vector DB.
 - **Direct DB Access:** High-performance CRUD operations for Redmine (PostgreSQL/MySQL).
 
+## Requirements
+- Python 3.10+
+- Node.js 18+ (MCP 서버 실행용)
+
 ## Setup
 1. **Clone the repository.**
 2. **Install dependencies:**

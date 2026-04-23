@@ -1,3 +1,8 @@
+# STATUS: MVP — MCP 도구 목록을 실제로 LLM에 바인딩하지 않습니다.
+# 현재 동작: 활성화된 서버 이름만 active_skills 문자열로 추가
+# TODO: fetch_mcp_tools()를 동기 컨텍스트에서 호출하고,
+#       반환된 도구 스키마를 llm_node의 bind_tools()에 전달해야 합니다.
+
 import yaml
 import os
 import asyncio

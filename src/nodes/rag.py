@@ -1,3 +1,7 @@
+# STATUS: MVP — 실제 임베딩 검색을 수행하지 않습니다.
+# 현재 동작: Qdrant 연결 확인 후 컬렉션 존재 시 고정 문자열 반환
+# TODO: langchain-qdrant 또는 직접 임베딩(sentence-transformers)으로 유사도 검색 구현
+
 import os
 import logging
 from qdrant_client import QdrantClient
