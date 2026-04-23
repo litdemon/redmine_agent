@@ -31,8 +31,34 @@ REDMINE_MCP_TOOLS = [
             },
             "required": ["project_id", "subject"]
         }
+    },
+    {
+        "name": "issues_show",
+        "description": "단일 Redmine 이슈의 상세 정보(제목, 설명, 상태, 담당자, 댓글)를 조회합니다.",
+        "parameter_schema": {
+            "type": "object",
+            "properties": {
+                "issue_id": {"type": "string", "description": "조회할 이슈 ID"}
+            },
+            "required": ["issue_id"]
+        }
+    },
+    {
+        "name": "issues_update",
+        "description": "Redmine 이슈의 상태, 담당자, 우선순위, 진행률, 이력 코멘트 등을 수정합니다.",
+        "parameter_schema": {
+            "type": "object",
+            "properties": {
+                "issue_id":       {"type": "string", "description": "수정할 이슈 ID"},
+                "status_id":      {"type": "string", "description": "1=신규 2=진행 4=검증 3=완료"},
+                "assigned_to_id": {"type": "string", "description": "담당자 ID"},
+                "priority_id":    {"type": "string", "description": "우선순위 ID"},
+                "done_ratio":     {"type": "integer", "description": "진행률 (0~100)"},
+                "notes":          {"type": "string", "description": "이력에 남길 코멘트"}
+            },
+            "required": ["issue_id"]
+        }
     }
-    # ... other tools can be added here
 ]
 
 def load_system_prompt():

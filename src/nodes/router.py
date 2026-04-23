@@ -8,7 +8,8 @@ logger = logging.getLogger(__name__)
 
 INTENT_DESCRIPTIONS = {
     "create_issue":     "새 이슈/일감/티켓 생성 요청",
-    "query_issue":      "이슈 목록 조회, 검색, 현황 확인 요청",
+    "query_issue":      "이슈 목록 조회, 검색, 전체 현황 확인 요청",
+    "read_issue":       "특정 이슈 번호의 상세 내용, 댓글, 진행 상황 열람 요청",
     "update_issue":     "이슈 상태 변경, 담당자 수정, 내용 업데이트 요청",
     "check_unassigned": "미할당·미처리·누락 이슈 확인 요청",
     "unknown":          "위 카테고리에 해당하지 않는 일반 대화 또는 기타 요청",
@@ -43,12 +44,18 @@ def _classify_with_keywords(message: str) -> str:
     msg = message.lower()
     if any(k in msg for k in ["생성", "만들어", "create", "new issue", "추가", "등록"]):
         return "create_issue"
-    if any(k in msg for k in ["조회", "검색", "찾아", "list", "query", "확인", "현황", "보여"]):
+    if any(k in msg for k in ["미할당", "누락", "unassigned", "미처리"]):
+        return "check_unassigned"
+    # 단건 상세 조회 — 이슈 번호 패턴(#숫자)이 있거나 명시적 열람 키워드
+    import re
+    if re.search(r"#\d+|이슈\s*\d+|일감\s*\d+", msg) or any(
+        k in msg for k in ["상세", "내용 봐", "내용 보여", "열람", "읽어", "show"]
+    ):
+        return "read_issue"
+    if any(k in msg for k in ["조회", "검색", "찾아", "list", "query", "현황", "보여", "확인"]):
         return "query_issue"
     if any(k in msg for k in ["상태", "변경", "update", "status", "수정", "바꿔", "담당자"]):
         return "update_issue"
-    if any(k in msg for k in ["미할당", "누락", "unassigned", "check", "미처리"]):
-        return "check_unassigned"
     return "unknown"
 
 

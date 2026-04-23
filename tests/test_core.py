@@ -65,6 +65,17 @@ class TestRouterNode(unittest.TestCase):
     def test_unknown_intent(self):
         self.assertEqual(router_node(self._make_state("안녕하세요"))["intent"], "unknown")
 
+    # --- read_issue: 단건 상세 조회 ---
+
+    def test_read_issue_with_hash_number(self):
+        self.assertEqual(router_node(self._make_state("#42 확인해줘"))["intent"], "read_issue")
+
+    def test_read_issue_with_issue_number(self):
+        self.assertEqual(router_node(self._make_state("이슈 15번 내용 보여줘"))["intent"], "read_issue")
+
+    def test_read_issue_show_keyword(self):
+        self.assertEqual(router_node(self._make_state("show issue details"))["intent"], "read_issue")
+
 
 class TestSetupHandler(unittest.TestCase):
     """setup_handler 환경변수 검증 테스트"""
