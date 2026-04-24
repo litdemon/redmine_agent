@@ -92,11 +92,12 @@ async def handle_user_prompt(request: PromptRequest):
             "tool_results": [],
             "rag_context": "",
             "active_skills": [],
+            "mcp_tools": [],
             "error": None,
             "final_answer": None
         }
-        
-        result = agent.invoke(state)
+
+        result = await agent.ainvoke(state)
         response_text = result.get('final_answer', '응답을 생성할 수 없습니다.')
         
         # Convert response to string if it's a list (MessageContent format)
@@ -117,8 +118,10 @@ async def handle_user_prompt(request: PromptRequest):
         )
         
     except Exception as e:
+        import traceback
         error_msg = f"Agent 실행 중 오류 발생: {str(e)}"
         print(f"❌ Error processing prompt: {error_msg}")
+        print(traceback.format_exc())
         
         raise HTTPException(
             status_code=500,
