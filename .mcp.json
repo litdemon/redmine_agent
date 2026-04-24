@@ -1,0 +1,12 @@
+{
+    "mcpServers": {
+        "memory": {
+            "command": "npx",
+            "args": ["-y", "@modelcontextprotocol/server-memory"]
+        },
+        "redmine-mcp": {
+            "command": "npx",
+            "args": ["-y", "@chspower1/mcp-for-redmine@latest"]
+        }
+    }
+}

@@ -16,15 +16,17 @@ class TestAgentLogic(unittest.TestCase):
     def test_llm_node_response(self, mock_get_llm):
         from langchain_core.messages import AIMessage
         mock_llm = MagicMock()
-        mock_llm.bind_tools.return_value.invoke.return_value = AIMessage(
-            content="I will create an issue for you."
-        )
+        mock_response = AIMessage(content="I will create an issue for you.")
+        mock_llm.bind_tools.return_value.invoke.return_value = mock_response
+        mock_llm.invoke.return_value = mock_response
         mock_get_llm.return_value = mock_llm
 
         state = {
             "messages": [HumanMessage(content="create issue")],
             "rag_context": "",
-            "active_skills": []
+            "active_skills": [],
+            "intent": "create_issue",
+            "mcp_tools": []
         }
         result = llm_node(state)
         self.assertEqual(result["final_answer"], "I will create an issue for you.")

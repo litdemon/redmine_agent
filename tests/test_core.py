@@ -133,6 +133,7 @@ class TestLLMNodeWithFactory(unittest.TestCase):
         mock_response.content = "작업을 처리했습니다."
         mock_response.tool_calls = []
         mock_llm.bind_tools.return_value.invoke.return_value = mock_response
+        mock_llm.invoke.return_value = mock_response  # mcp_tools 없을 때 직접 호출 경로
         mock_get_llm.return_value = mock_llm
 
         from src.nodes.llm import llm_node
@@ -160,11 +161,277 @@ class TestLLMNodeWithFactory(unittest.TestCase):
             "messages": [HumanMessage(content="이슈 목록 조회")],
             "rag_context": "",
             "active_skills": [],
+            "intent": "query_issue",
+            "mcp_tools": [
+                {"server": "redmine-mcp", "name": "issues_list", "description": "", "input_schema": {}},
+            ],
         }
         result = llm_node(state)
 
         self.assertEqual(len(result["tool_calls"]), 1)
         self.assertEqual(result["tool_calls"][0]["name"], "issues_list")
+
+
+_MOCK_MCP_TOOLS = [
+    {"server": "redmine-mcp", "name": "issues_list",    "description": "", "input_schema": {}},
+    {"server": "redmine-mcp", "name": "issues_create",  "description": "", "input_schema": {}},
+    {"server": "redmine-mcp", "name": "issues_update",  "description": "", "input_schema": {}},
+    {"server": "redmine-mcp", "name": "wiki_pages_list", "description": "", "input_schema": {}},
+    {"server": "memory",      "name": "search_nodes",   "description": "", "input_schema": {}},
+]
+
+
+class TestLLMToolFiltering(unittest.TestCase):
+    """llm_node의 intent 기반 툴 필터링 검증"""
+
+    def _make_state(self, intent: str, mcp_tools=None):
+        return {
+            "messages": [HumanMessage(content="테스트")],
+            "rag_context": "",
+            "active_skills": [],
+            "intent": intent,
+            "mcp_tools": mcp_tools if mcp_tools is not None else _MOCK_MCP_TOOLS,
+        }
+
+    def _bound_tool_names(self, mock_llm) -> list[str]:
+        schemas = mock_llm.bind_tools.call_args[0][0]
+        return [s["name"] for s in schemas]
+
+    def _make_mock_llm(self, mock_get_llm):
+        mock_llm = MagicMock()
+        mock_resp = MagicMock()
+        mock_resp.content = "ok"
+        mock_resp.tool_calls = []
+        mock_llm.bind_tools.return_value.invoke.return_value = mock_resp
+        mock_llm.invoke.return_value = mock_resp
+        mock_get_llm.return_value = mock_llm
+        return mock_llm
+
+    @patch("src.nodes.llm.get_llm")
+    def test_update_issue_includes_update_excludes_wiki(self, mock_get_llm):
+        mock_llm = self._make_mock_llm(mock_get_llm)
+        from src.nodes.llm import llm_node
+        llm_node(self._make_state("update_issue"))
+        names = self._bound_tool_names(mock_llm)
+        self.assertIn("issues_update", names)
+        self.assertNotIn("wiki_pages_list", names)
+
+    @patch("src.nodes.llm.get_llm")
+    def test_query_issue_includes_list_excludes_create(self, mock_get_llm):
+        mock_llm = self._make_mock_llm(mock_get_llm)
+        from src.nodes.llm import llm_node
+        llm_node(self._make_state("query_issue"))
+        names = self._bound_tool_names(mock_llm)
+        self.assertIn("issues_list", names)
+        self.assertNotIn("issues_create", names)
+        self.assertNotIn("issues_update", names)
+
+    @patch("src.nodes.llm.get_llm")
+    def test_unknown_excludes_all_redmine_tools(self, mock_get_llm):
+        mock_llm = self._make_mock_llm(mock_get_llm)
+        from src.nodes.llm import llm_node
+        llm_node(self._make_state("unknown"))
+        # unknown은 redmine 툴이 없으므로 bind_tools가 호출되지 않거나
+        # memory 툴만 포함되어야 함
+        if mock_llm.bind_tools.called:
+            names = self._bound_tool_names(mock_llm)
+            self.assertNotIn("issues_list", names)
+            self.assertNotIn("issues_create", names)
+            self.assertNotIn("issues_update", names)
+            self.assertNotIn("wiki_pages_list", names)
+
+    @patch("src.nodes.llm.get_llm")
+    def test_memory_tools_always_included(self, mock_get_llm):
+        mock_llm = self._make_mock_llm(mock_get_llm)
+        from src.nodes.llm import llm_node
+        for intent in ("create_issue", "query_issue", "read_issue", "update_issue", "unknown"):
+            mock_llm.reset_mock()
+            llm_node(self._make_state(intent))
+            if mock_llm.bind_tools.called:
+                names = self._bound_tool_names(mock_llm)
+                self.assertIn("search_nodes", names, f"intent={intent}: memory tool missing")
+
+    @patch("src.nodes.llm.get_llm")
+    def test_no_mcp_tools_in_state(self, mock_get_llm):
+        mock_llm = self._make_mock_llm(mock_get_llm)
+        from src.nodes.llm import llm_node
+        state = {
+            "messages": [HumanMessage(content="테스트")],
+            "rag_context": "",
+            "active_skills": [],
+        }
+        result = llm_node(state)
+        # bind_tools 미호출, llm.invoke 직접 호출
+        mock_llm.bind_tools.assert_not_called()
+        self.assertIn("final_answer", result)
+
+
+class TestSkillLoader(unittest.TestCase):
+    """skill_loader_node의 온디맨드 검색 로직 검증"""
+
+    def setUp(self):
+        # 각 테스트 전 캐시 초기화
+        import src.nodes.skill_loader as sl
+        sl._skill_index = None
+
+    def _make_state(self, intent: str, message: str = "테스트"):
+        return {
+            "messages": [HumanMessage(content=message)],
+            "intent": intent,
+        }
+
+    def _write_skill(self, tmp_path, filename: str, data: dict):
+        import yaml
+        p = tmp_path / filename
+        p.write_text(yaml.dump(data, allow_unicode=True), encoding="utf-8")
+
+    def _run(self, tmp_path, intent: str, message: str = "테스트"):
+        import src.nodes.skill_loader as sl
+        sl._skill_index = None  # 각 호출마다 캐시 초기화
+        with unittest.mock.patch.object(sl, "_build_index",
+                                        wraps=lambda: sl._build_index.__wrapped__(str(tmp_path))):
+            # _build_index의 skills_dir 인자를 tmp_path로 교체
+            original = sl._build_index
+            sl._build_index = lambda: original.__wrapped__(str(tmp_path)) if hasattr(original, '__wrapped__') else sl._build_index_real(str(tmp_path))
+        # 직접 호출
+        sl._skill_index = sl._build_index(str(tmp_path))
+        return sl.skill_loader_node(self._make_state(intent, message))
+
+    def _load(self, tmp_path, intent: str, message: str = "테스트"):
+        import src.nodes.skill_loader as sl
+        sl._skill_index = sl._build_index(str(tmp_path))
+        return sl.skill_loader_node(self._make_state(intent, message))
+
+    def test_intent_exact_match(self, tmp_path=None):
+        """intent_tags 정확 매칭 — 해당 스킬만 반환"""
+        import tempfile, pathlib, src.nodes.skill_loader as sl, yaml
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)
+            (p / "a.yaml").write_text(yaml.dump({
+                "name": "SkillA", "description": "desc",
+                "intent_tags": ["create_issue"], "rules": [], "priority": 1
+            }, allow_unicode=True))
+            (p / "b.yaml").write_text(yaml.dump({
+                "name": "SkillB", "description": "desc",
+                "intent_tags": ["query_issue"], "rules": [], "priority": 1
+            }, allow_unicode=True))
+            sl._skill_index = sl._build_index(d)
+            result = sl.skill_loader_node(self._make_state("create_issue"))
+            names = [s.split("\n")[0] for s in result["active_skills"]]
+            self.assertTrue(any("SkillA" in n for n in names))
+            self.assertFalse(any("SkillB" in n for n in names))
+
+    def test_keyword_fallback(self):
+        """intent 무매칭이지만 message 키워드가 일치하면 포함"""
+        import tempfile, pathlib, src.nodes.skill_loader as sl, yaml
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)
+            (p / "a.yaml").write_text(yaml.dump({
+                "name": "SkillA", "description": "desc",
+                "intent_tags": ["create_issue"],
+                "keywords": ["완료", "종료"],
+                "rules": [], "priority": 1
+            }, allow_unicode=True))
+            sl._skill_index = sl._build_index(d)
+            result = sl.skill_loader_node(self._make_state("query_issue", "이슈 조회하고 완료된 것 알려줘"))
+            names = [s.split("\n")[0] for s in result["active_skills"]]
+            self.assertTrue(any("SkillA" in n for n in names))
+
+    def test_unknown_no_keyword_returns_empty(self):
+        """unknown intent + 키워드 없음 → active_skills 빈 리스트"""
+        import tempfile, pathlib, src.nodes.skill_loader as sl, yaml
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)
+            (p / "a.yaml").write_text(yaml.dump({
+                "name": "SkillA", "description": "desc",
+                "intent_tags": ["create_issue"], "keywords": ["생성"],
+                "rules": [], "priority": 1
+            }, allow_unicode=True))
+            sl._skill_index = sl._build_index(d)
+            result = sl.skill_loader_node(self._make_state("unknown", "안녕하세요"))
+            self.assertEqual(result["active_skills"], [])
+
+    def test_match_all_intents(self):
+        """match_all_intents: true → 모든 intent에 포함"""
+        import tempfile, pathlib, src.nodes.skill_loader as sl, yaml
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)
+            (p / "g.yaml").write_text(yaml.dump({
+                "name": "GlobalSkill", "description": "desc",
+                "match_all_intents": True, "rules": [], "priority": 1
+            }, allow_unicode=True))
+            sl._skill_index = sl._build_index(d)
+            for intent in ("create_issue", "query_issue", "unknown"):
+                result = sl.skill_loader_node(self._make_state(intent))
+                names = [s.split("\n")[0] for s in result["active_skills"]]
+                self.assertTrue(any("GlobalSkill" in n for n in names), f"intent={intent}")
+
+    def test_legacy_yaml_no_error(self):
+        """메타데이터 없는 레거시 YAML — 오류 없이 처리"""
+        import tempfile, pathlib, src.nodes.skill_loader as sl, yaml
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)
+            (p / "legacy.yaml").write_text(yaml.dump({
+                "name": "LegacySkill", "description": "desc",
+                "rules": [{"context": "ctx", "action": "act"}]
+            }, allow_unicode=True))
+            sl._skill_index = sl._build_index(d)
+            result = sl.skill_loader_node(self._make_state("unknown", "안녕"))
+            self.assertIsInstance(result["active_skills"], list)
+
+    def test_dedup_stage1_and_stage2(self):
+        """Stage 1 + Stage 2 모두 매칭 시 1회만 포함"""
+        import tempfile, pathlib, src.nodes.skill_loader as sl, yaml
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)
+            (p / "a.yaml").write_text(yaml.dump({
+                "name": "SkillA", "description": "desc",
+                "intent_tags": ["update_issue"], "keywords": ["완료"],
+                "rules": [], "priority": 1
+            }, allow_unicode=True))
+            sl._skill_index = sl._build_index(d)
+            result = sl.skill_loader_node(self._make_state("update_issue", "완료 처리해줘"))
+            self.assertEqual(len(result["active_skills"]), 1)
+
+    def test_priority_sort(self):
+        """priority 높은 스킬이 먼저 반환됨"""
+        import tempfile, pathlib, src.nodes.skill_loader as sl, yaml
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)
+            (p / "a.yaml").write_text(yaml.dump({
+                "name": "LowPriority", "description": "desc",
+                "intent_tags": ["create_issue"], "rules": [], "priority": 1
+            }, allow_unicode=True))
+            (p / "b.yaml").write_text(yaml.dump({
+                "name": "HighPriority", "description": "desc",
+                "intent_tags": ["create_issue"], "rules": [], "priority": 5
+            }, allow_unicode=True))
+            sl._skill_index = sl._build_index(d)
+            result = sl.skill_loader_node(self._make_state("create_issue"))
+            self.assertIn("HighPriority", result["active_skills"][0])
+
+    def test_missing_intent_key_graceful(self):
+        """state에 intent 키 없어도 오류 없이 처리"""
+        import src.nodes.skill_loader as sl
+        sl._skill_index = {"by_intent": {}, "global": [], "all": []}
+        result = sl.skill_loader_node({"messages": [HumanMessage(content="test")]})
+        self.assertEqual(result["active_skills"], [])
+
+    def test_format_uses_rules_not_actions(self):
+        """포매터가 'rules' 키를 사용하는지 확인 (구 'actions' 버그 수정 검증)"""
+        import tempfile, pathlib, src.nodes.skill_loader as sl, yaml
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)
+            (p / "a.yaml").write_text(yaml.dump({
+                "name": "RuleSkill", "description": "desc",
+                "intent_tags": ["create_issue"],
+                "rules": [{"context": "ctx", "action": "do something"}],
+                "priority": 1
+            }, allow_unicode=True))
+            sl._skill_index = sl._build_index(d)
+            result = sl.skill_loader_node(self._make_state("create_issue"))
+            self.assertIn("do something", result["active_skills"][0])
+            self.assertNotIn("None", result["active_skills"][0])
 
 
 if __name__ == "__main__":
