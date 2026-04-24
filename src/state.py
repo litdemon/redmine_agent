@@ -17,6 +17,8 @@ class AgentState(TypedDict):
     rag_context: str
     # List of currently loaded skills
     active_skills: List[str]
+    # MCP tool schemas loaded from .mcp.json (includes server routing info)
+    mcp_tools: List[Dict[str, Any]]
     # Error message if any
     error: Optional[str]
     # Final answer to be returned to the user

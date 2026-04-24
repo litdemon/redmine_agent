@@ -1,44 +1,91 @@
-# STATUS: MVP — MCP 도구 목록을 실제로 LLM에 바인딩하지 않습니다.
-# 현재 동작: 활성화된 서버 이름만 active_skills 문자열로 추가
-# TODO: fetch_mcp_tools()를 동기 컨텍스트에서 호출하고,
-#       반환된 도구 스키마를 llm_node의 bind_tools()에 전달해야 합니다.
-
-import yaml
+import json
 import os
-import asyncio
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from src.state import AgentState
 
-async def fetch_mcp_tools(server_config):
+_tools_cache: list[dict] | None = None
+
+# Google Gemini(langchain_google_genai)는 anyOf/oneOf를 지원하지 않고,
+# enum 값은 문자열만 허용한다. MCP 스키마를 LLM-호환 형식으로 정규화한다.
+_UNSUPPORTED_KEYS = {"$schema", "additionalProperties"}
+
+
+def _sanitize_schema(obj: object) -> object:
+    if isinstance(obj, dict):
+        sanitized = {
+            k: _sanitize_schema(v)
+            for k, v in obj.items()
+            if k not in _UNSUPPORTED_KEYS
+        }
+
+        # anyOf/oneOf: [{type: X}, {type: null}] → {type: X}
+        # null 제외한 첫 번째 타입으로 평탄화 (Google Gemini 미지원)
+        for poly_key in ("anyOf", "oneOf"):
+            if poly_key in sanitized:
+                non_null = [t for t in sanitized[poly_key] if t.get("type") != "null"]
+                outer = {k: v for k, v in sanitized.items() if k != poly_key}
+                sanitized = {**non_null[0], **outer} if non_null else outer
+                break
+
+        # enum 값 → 문자열, type → "string" 강제
+        # Gemini는 enum을 STRING 타입에서만 허용하므로 type도 함께 교정한다.
+        if "enum" in sanitized:
+            sanitized["enum"] = [
+                v if isinstance(v, str) else str(v) for v in sanitized["enum"]
+            ]
+            sanitized["type"] = "string"
+
+        return sanitized
+    if isinstance(obj, list):
+        return [_sanitize_schema(item) for item in obj]
+    return obj
+
+
+def _load_mcp_config() -> dict:
+    config_path = ".mcp.json"
+    if not os.path.exists(config_path):
+        return {}
+    with open(config_path) as f:
+        return json.load(f).get("mcpServers", {})
+
+
+async def _fetch_server_tools(server_name: str, server_config: dict) -> list[dict]:
+    env = {k: os.path.expandvars(v) for k, v in server_config.get("env", {}).items()}
     server_params = StdioServerParameters(
-        command=server_config['command'],
-        args=server_config['args'],
-        env={**os.environ, **server_config.get('env', {})}
+        command=server_config["command"],
+        args=server_config.get("args", []),
+        env={**os.environ, **env},
     )
-    
+    tools = []
     async with stdio_client(server_params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
-            tools = await session.list_tools()
-            return tools
+            result = await session.list_tools()
+            for tool in result.tools:
+                tools.append({
+                    "server": server_name,
+                    "name": tool.name,
+                    "description": tool.description or "",
+                    "input_schema": _sanitize_schema(tool.inputSchema),
+                })
+    return tools
 
-def mcp_loader_node(state: AgentState):
-    config_path = "config/mcp_config.yaml"
-    if not os.path.exists(config_path):
-        return {}
-        
-    with open(config_path, "r") as f:
-        config = yaml.safe_load(f)
-        
-    mcp_servers = config.get("mcp_servers", [])
-    enabled_servers = [s for s in mcp_servers if s.get("enabled")]
-    
-    all_tools = []
-    # Note: In a production LangGraph, you'd handle async differently.
-    # For now, we simulate the tool discovery.
-    for server in enabled_servers:
-        # Simplified: In reality, you'd store tool definitions for the LLM to see
-        all_tools.append(f"Loaded tools from {server['name']}")
-    
-    return {"active_skills": state.get("active_skills", []) + all_tools}
+
+async def _load_all_tools() -> list[dict]:
+    servers = _load_mcp_config()
+    all_tools: list[dict] = []
+    for name, config in servers.items():
+        try:
+            tools = await _fetch_server_tools(name, config)
+            all_tools.extend(tools)
+        except Exception as e:
+            print(f"[MCP] Failed to load tools from '{name}': {e}")
+    return all_tools
+
+
+async def mcp_loader_node(state: AgentState) -> dict:
+    global _tools_cache
+    if _tools_cache is None:
+        _tools_cache = await _load_all_tools()
+    return {"mcp_tools": _tools_cache}
