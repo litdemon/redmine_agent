@@ -433,6 +433,83 @@ class TestSkillLoader(unittest.TestCase):
             self.assertIn("do something", result["active_skills"][0])
             self.assertNotIn("None", result["active_skills"][0])
 
+    # ── SKILL.md (Claude Code 포맷) 호환성 테스트 ──────────────────────────
+
+    def _write_skill_md(self, tmp_path, subdir: str, frontmatter: dict, body: str = "",
+                        agents_policy: dict | None = None):
+        """SKILL.md + agents/agent.yaml 구조 생성 헬퍼."""
+        import yaml, pathlib
+        skill_dir = pathlib.Path(tmp_path) / subdir
+        skill_dir.mkdir(parents=True, exist_ok=True)
+        fm = yaml.dump(frontmatter, allow_unicode=True)
+        (skill_dir / "SKILL.md").write_text(f"---\n{fm}---\n\n{body}", encoding="utf-8")
+        if agents_policy is not None:
+            (skill_dir / "agents").mkdir(exist_ok=True)
+            (skill_dir / "agents" / "agent.yaml").write_text(
+                yaml.dump({"policy": agents_policy}, allow_unicode=True), encoding="utf-8"
+            )
+
+    def test_skill_md_loaded(self):
+        """SKILL.md 파일 파싱 — name/description 반환"""
+        import tempfile, src.nodes.skill_loader as sl
+        with tempfile.TemporaryDirectory() as d:
+            self._write_skill_md(d, "my-skill", {"name": "MySkill", "description": "test desc"}, "some body")
+            sl._skill_index = sl._build_index(d)
+            self.assertEqual(len(sl._skill_index["all"]), 1)
+            self.assertEqual(sl._skill_index["all"][0]["name"], "MySkill")
+            self.assertEqual(sl._skill_index["all"][0]["description"], "test desc")
+
+    def test_skill_md_intent_match(self):
+        """SKILL.md의 intent_tags 라우팅 작동"""
+        import tempfile, src.nodes.skill_loader as sl
+        with tempfile.TemporaryDirectory() as d:
+            self._write_skill_md(d, "s", {
+                "name": "MdSkill", "description": "d",
+                "intent_tags": ["create_issue"], "priority": 1
+            }, "body text")
+            sl._skill_index = sl._build_index(d)
+            result = sl.skill_loader_node(self._make_state("create_issue"))
+            self.assertTrue(any("MdSkill" in s for s in result["active_skills"]))
+            result2 = sl.skill_loader_node(self._make_state("query_issue"))
+            self.assertFalse(any("MdSkill" in s for s in result2["active_skills"]))
+
+    def test_skill_md_body_in_output(self):
+        """_format_skill 결과에 SKILL.md 본문이 포함됨"""
+        import tempfile, src.nodes.skill_loader as sl
+        with tempfile.TemporaryDirectory() as d:
+            self._write_skill_md(d, "s", {
+                "name": "BodySkill", "description": "d",
+                "intent_tags": ["update_issue"], "priority": 1
+            }, "## Rule\nDo the thing always.")
+            sl._skill_index = sl._build_index(d)
+            result = sl.skill_loader_node(self._make_state("update_issue"))
+            self.assertIn("Do the thing always.", result["active_skills"][0])
+
+    def test_skill_md_agents_yaml_allow_implicit(self):
+        """agents/agent.yaml allow_implicit_invocation: true → global 스킬"""
+        import tempfile, src.nodes.skill_loader as sl
+        with tempfile.TemporaryDirectory() as d:
+            self._write_skill_md(d, "g", {
+                "name": "GlobalMd", "description": "d"
+            }, "global body", agents_policy={"allow_implicit_invocation": True})
+            sl._skill_index = sl._build_index(d)
+            self.assertEqual(len(sl._skill_index["global"]), 1)
+            for intent in ("create_issue", "unknown"):
+                result = sl.skill_loader_node(self._make_state(intent))
+                self.assertTrue(any("GlobalMd" in s for s in result["active_skills"]))
+
+    def test_skill_md_tags_as_keywords(self):
+        """tags 필드 → keywords Stage 2 fallback으로 동작"""
+        import tempfile, src.nodes.skill_loader as sl
+        with tempfile.TemporaryDirectory() as d:
+            self._write_skill_md(d, "t", {
+                "name": "TagSkill", "description": "d",
+                "tags": ["완료", "종료"]
+            }, "tag body")
+            sl._skill_index = sl._build_index(d)
+            result = sl.skill_loader_node(self._make_state("unknown", "일감 완료 처리"))
+            self.assertTrue(any("TagSkill" in s for s in result["active_skills"]))
+
 
 if __name__ == "__main__":
     unittest.main()

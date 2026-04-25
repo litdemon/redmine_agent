@@ -1,0 +1,5 @@
+interface:
+  display_name: "Issue Workflow Automation"
+  short_description: "Redmine issue 상태 자동 관리"
+policy:
+  allow_implicit_invocation: false
