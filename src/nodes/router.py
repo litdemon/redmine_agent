@@ -1,10 +1,10 @@
 import os
-import logging
 from dotenv import load_dotenv
+from src.logger import get_logger
 from src.state import AgentState
 
 load_dotenv()
-logger = logging.getLogger(__name__)
+logger = get_logger("router")
 
 INTENT_DESCRIPTIONS = {
     "create_issue":     "새 이슈/일감/티켓 생성 요청",
@@ -66,12 +66,16 @@ def router_node(state: AgentState) -> dict:
     if groq_api_key:
         try:
             intent = _classify_with_groq(last_message)
-            logger.debug("Groq router: '%s' → %s", last_message[:60], intent)
+            logger.debug("groq: '%s' → %s", last_message[:60], intent)
+            method = "groq"
         except Exception as e:
             logger.warning("Groq router failed (%s), falling back to keywords", e)
             intent = _classify_with_keywords(last_message)
+            method = "keyword-fallback"
     else:
         intent = _classify_with_keywords(last_message)
-        logger.debug("Keyword router: '%s' → %s", last_message[:60], intent)
+        logger.debug("keyword: '%s' → %s", last_message[:60], intent)
+        method = "keyword"
 
+    logger.info("[router] intent=%s (%s)", intent, method)
     return {"intent": intent}

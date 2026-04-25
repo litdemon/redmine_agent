@@ -3,14 +3,14 @@
 # TODO: langchain-qdrant 또는 직접 임베딩(sentence-transformers)으로 유사도 검색 구현
 
 import os
-import logging
 from qdrant_client import QdrantClient
+from src.logger import get_logger
 from src.state import AgentState
 from dotenv import load_dotenv
 
 load_dotenv()
 
-logger = logging.getLogger(__name__)
+logger = get_logger("rag")
 
 def rag_node(state: AgentState):
     qdrant_url = os.getenv("QDRANT_URL", "http://localhost:6333")
@@ -34,7 +34,9 @@ def rag_node(state: AgentState):
             # TODO: 실제 임베딩 기반 유사도 검색으로 교체 (현재 MVP)
             rag_context = "Found relevant historical data in Qdrant (Simulated)."
 
+        logger.info("[rag] %d collections → %s", len(collections), "context" if rag_context else "empty")
         return {"rag_context": rag_context}
     except Exception as e:
+        logger.info("[rag] skip (%s)", type(e).__name__)
         logger.debug("RAG unavailable (%s): %s", qdrant_url, e)
         return {"rag_context": ""}

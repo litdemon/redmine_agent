@@ -2,7 +2,10 @@ import json
 import os
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from src.logger import get_logger
 from src.state import AgentState
+
+logger = get_logger("mcp_loader")
 
 _tools_cache: list[dict] | None = None
 
@@ -69,6 +72,7 @@ async def _fetch_server_tools(server_name: str, server_config: dict) -> list[dic
                     "description": tool.description or "",
                     "input_schema": _sanitize_schema(tool.inputSchema),
                 })
+    logger.debug("Loaded %d tools from MCP server '%s'", len(tools), server_name)
     return tools
 
 
@@ -80,12 +84,14 @@ async def _load_all_tools() -> list[dict]:
             tools = await _fetch_server_tools(name, config)
             all_tools.extend(tools)
         except Exception as e:
-            print(f"[MCP] Failed to load tools from '{name}': {e}")
+            logger.warning("Failed to load tools from MCP server '%s': %s", name, e)
     return all_tools
 
 
 async def mcp_loader_node(state: AgentState) -> dict:
     global _tools_cache
+    cached = _tools_cache is not None
     if _tools_cache is None:
         _tools_cache = await _load_all_tools()
+    logger.info("[mcp_loader] %d tools (%s)", len(_tools_cache), "cached" if cached else "loaded")
     return {"mcp_tools": _tools_cache}

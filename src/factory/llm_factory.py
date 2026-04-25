@@ -6,8 +6,11 @@ from langchain_anthropic import ChatAnthropic
 from langchain_google_genai import ChatGoogleGenerativeAI
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
 import google.genai.errors
+from src.logger import get_logger
 
 load_dotenv()
+
+logger = get_logger("llm_factory")
 
 # Rate limiting 설정
 class RateLimiter:
@@ -41,7 +44,11 @@ def is_rate_limit_error(exception):
     stop=stop_after_attempt(3),
     wait=wait_exponential(multiplier=1, min=4, max=60),
     retry=retry_if_exception_type(google.genai.errors.ClientError),
-    before_sleep=lambda retry_state: print(f"Rate limit hit, retrying in {retry_state.next_action.sleep} seconds... (attempt {retry_state.attempt_number}/3)")
+    before_sleep=lambda retry_state: logger.warning(
+        "Rate limit hit, retrying in %.1fs... (attempt %d/3)",
+        retry_state.next_action.sleep,
+        retry_state.attempt_number,
+    )
 )
 def _call_with_retry(llm_instance, messages, **kwargs):
     """Rate limit 처리를 포함한 LLM 호출"""
@@ -53,7 +60,7 @@ def _call_with_retry(llm_instance, messages, **kwargs):
         return llm_instance.invoke(messages, **kwargs)
     except google.genai.errors.ClientError as e:
         if is_rate_limit_error(e):
-            print(f"Rate limit exceeded: {e}")
+            logger.warning("Rate limit exceeded: %s", e)
             raise  # tenacity가 재시도 처리
         else:
             raise  # 다른 에러는 즉시 실패
@@ -75,7 +82,7 @@ def get_fallback_model():
     # 현재 모델이 gemini-3-flash라면 gemini-1.5-flash로 전환
     current_model = os.getenv("LLM_MODEL", "").lower()
     if "gemini-3" in current_model or "gemini-2" in current_model:
-        print("Switching to fallback model: gemini-2.0-flash")
+        logger.info("Switching to fallback model: gemini-2.0-flash")
         return ChatGoogleGenerativeAI(
             model="gemini-2.0-flash",
             google_api_key=os.getenv("GEMINI_API_KEY"),
@@ -98,11 +105,11 @@ def get_llm():
             # Rate limiting wrapper 적용
             return RateLimitedLLM(llm)
         except Exception as e:
-            print(f"Failed to initialize Google LLM: {e}")
+            logger.error("Failed to initialize Google LLM: %s", e)
             # Fallback 시도
             fallback = get_fallback_model()
             if fallback:
-                print("Using fallback model due to initialization error")
+                logger.info("Using fallback model due to initialization error")
                 return RateLimitedLLM(fallback)
             raise
 
@@ -116,7 +123,7 @@ def get_llm():
             rate_limiter.requests_per_minute = 50  # 분당 50개
             return RateLimitedLLM(llm)
         except Exception as e:
-            print(f"Failed to initialize Anthropic LLM: {e}")
+            logger.error("Failed to initialize Anthropic LLM: %s", e)
             raise
 
     else:

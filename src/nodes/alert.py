@@ -1,8 +1,11 @@
 import os
 from redminelib import Redmine
 from redminelib.exceptions import BaseRedmineError
+from src.logger import get_logger
 from src.state import AgentState
 from dotenv import load_dotenv
+
+logger = get_logger("alert")
 
 load_dotenv()
 
@@ -54,10 +57,10 @@ class RedmineAlertManager:
             return list(issues)
         
         except BaseRedmineError as e:
-            print(f"Redmine API Error: {str(e)}")
+            logger.error("Redmine API error: %s", e)
             return []
         except Exception as e:
-            print(f"Error fetching unassigned issues: {str(e)}")
+            logger.error("Error fetching unassigned issues: %s", e)
             return []
     
     def format_issues_alert(self, issues):
@@ -71,7 +74,7 @@ class RedmineAlertManager:
                 detail = f"#{issue.id}: {issue.subject} [Priority: {issue.priority.name}]"
                 alert_details.append(detail)
             except Exception as e:
-                print(f"Error formatting issue {issue.id}: {str(e)}")
+                logger.warning("Error formatting issue #%s: %s", issue.id, e)
                 detail = f"#{issue.id}: {getattr(issue, 'subject', 'Unknown')}"
                 alert_details.append(detail)
         
@@ -81,7 +84,7 @@ class RedmineAlertManager:
 try:
     alert_manager = RedmineAlertManager()
 except Exception as e:
-    print(f"Warning: RedmineAlertManager initialization failed: {str(e)}")
+    logger.warning("RedmineAlertManager initialization failed: %s", e)
     alert_manager = None
 
 def alert_node(state: AgentState):
@@ -103,6 +106,10 @@ def alert_node(state: AgentState):
         
         if unassigned_issues:
             count = len(unassigned_issues)
+            logger.debug(
+                "Found %d unassigned issues: %s",
+                count, [i.id for i in unassigned_issues],
+            )
             formatted_issues = alert_manager.format_issues_alert(unassigned_issues)
             
             alert_message = (
@@ -119,5 +126,5 @@ def alert_node(state: AgentState):
     
     except Exception as e:
         error_msg = f"Error checking for unassigned issues: {str(e)}"
-        print(error_msg)
+        logger.error("%s", error_msg)
         return {"error": error_msg}

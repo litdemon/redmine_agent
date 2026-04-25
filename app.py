@@ -1,9 +1,11 @@
 
 from argparse import ArgumentParser
+from src.logger import setup_logging
 from src.setup_handler import setup_mode, check_missing_vars
 
 
 if __name__ == "__main__":
+    setup_logging()
     parser = ArgumentParser(description="Redmine Task Management Agent")
     parser.add_argument(
         "--mode",

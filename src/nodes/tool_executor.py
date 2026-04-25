@@ -3,9 +3,12 @@ import os
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from langchain_core.messages import ToolMessage
+from src.logger import get_logger
 from src.state import AgentState
 from src.tools.redmine_tools import save_skill
 from src.tools.schedule_tools import manage_schedule
+
+logger = get_logger("tool_executor")
 
 BUILTIN_TOOLS = {
     "save_skill": save_skill,
@@ -58,9 +61,12 @@ async def tool_executor_node(state: AgentState) -> dict:
             else:
                 server_name = tool_to_server.get(tool_name, "redmine-mcp")
                 content = await _call_mcp_tool(server_name, tool_name, tool_args)
+            logger.info("[tool_executor] %s → ok", tool_name)
+            logger.debug("[tool_executor] %s args=%s", tool_name, tool_args)
             results.append(content)
             messages.append(ToolMessage(content=str(content), tool_call_id=call["id"]))
         except Exception as e:
+            logger.warning("[tool_executor] %s → error: %s", tool_name, e)
             error_msg = f"Error calling tool '{tool_name}': {e}"
             results.append(error_msg)
             messages.append(ToolMessage(content=error_msg, tool_call_id=call["id"]))

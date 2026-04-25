@@ -1,6 +1,9 @@
 from langchain_core.tools import tool
 from src.scheduler import scheduler_manager
+from src.logger import get_logger
 import json
+
+logger = get_logger("schedule_tools")
 
 @tool
 def manage_schedule(action: str, job_id: str = None, cron_expression: str = None, task_description: str = None):
@@ -42,7 +45,7 @@ def manage_schedule(action: str, job_id: str = None, cron_expression: str = None
         # In a real scenario, this would trigger an agent run with the task_description
         # For now, we'll just log the trigger
         def scheduled_task():
-            print(f"[SCHEDULED TASK TRIGGERED] ID: {job_id}, Task: {task_description}")
+            logger.info("Scheduled task triggered: id=%s task=%s", job_id, task_description)
             # Here we could call a function that invokes the agent graph
             
         scheduler_manager.add_job(scheduled_task, 'cron', job_id, **cron_kwargs)
