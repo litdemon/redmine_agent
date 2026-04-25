@@ -1,6 +1,9 @@
 import asyncio
 import os
 from langchain_core.messages import HumanMessage
+from src.logger import get_logger
+
+logger = get_logger("jobs")
 
 
 async def _run_agent_task_async(user_input: str, user_id: str = "1") -> dict:
@@ -19,7 +22,7 @@ async def _run_agent_task_async(user_input: str, user_id: str = "1") -> dict:
         "final_answer": None,
     }
     result = await agent.ainvoke(state)
-    print(f"[Agent Response] {result.get('final_answer')}")
+    logger.info("[Agent Response] %s", result.get('final_answer'))
     return result
 
 
@@ -32,13 +35,21 @@ def daily_report_job():
     """09:00 시간에 실행되는 일일 보고 작업"""
     project_ids = os.getenv("REPORT_PROJECT_IDS", "2").split(",")
     for pid in project_ids:
-        print(f"[Scheduler] Running daily report for Project ID: {pid}")
+        logger.info("Running daily report for Project ID: %s", pid)
         run_agent_task(f"Project ID {pid}의 현재 진행 상황을 요약해서 보고해줘.")
 
 
 def on_webhook_issue_created(issue_id: str, subject: str):
     """새로운 이슈 생성 시 실행되는 작업"""
-    prompt = f"새로운 이슈가 생성되었습니다: #{issue_id} {subject}. 내용을 분석하고 필요한 조치를 취해줘."
+    prompt = (
+        f"새로운 이슈 #{issue_id} '{subject}'가 생성되었습니다.\n"
+        "다음 순서로 처리해줘:\n"
+        "1. issues_get으로 이슈 전체 내용 조회\n"
+        "2. 내용 분석 후 유형(버그/기능/개선)·우선순위·완료 기준 도출\n"
+        "3. issues_update로 description 끝에 PM Agent 분석 블록 추가 (기존 내용 유지)\n"
+        "4. issues_update로 tracker·priority·due_date 등 attribute 기입\n"
+        "5. 처리 결과를 코멘트로 기록"
+    )
     run_agent_task(prompt)
 
 
