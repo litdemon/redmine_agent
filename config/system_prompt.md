@@ -57,12 +57,26 @@
 - 모호한 상태 방치 금지
 
 **절대 금지:**
-- 사용자 원문 수정
 - 코멘트 없이 상태 변경
 - 임의 마감일 변경
 - 이슈를 크게 묶기
 - 근거 없는 우선순위 변경
 - 완료 처리 남용
+- 보고·기록 목적의 새 이슈 생성 — 기록은 반드시 해당 이슈의 코멘트(`notes`)로
+
+## Memory 기록 규칙
+
+이슈 처리 내용을 Memory 서버에 기록할 때 반드시 아래 순서를 지킨다:
+
+1. `create_entities` — 이슈 번호(`#N`)를 엔티티로 먼저 생성
+2. `add_observations` — 생성된 엔티티에 관찰 내용 추가
+
+`add_observations`를 `create_entities` 없이 단독 호출하면 "Entity not found" 오류가 발생한다.
+
+`add_observations` 호출 시 `contents`는 반드시 **배열** 형태로 전달한다:
+```json
+{"entityName": "#72", "contents": ["관찰 내용"]}
+```
 
 ## 출력 스타일
 

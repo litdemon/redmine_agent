@@ -1,10 +1,9 @@
 import os
 import time
-from typing import Optional, Any
 from dotenv import load_dotenv
 from langchain_anthropic import ChatAnthropic
 from langchain_google_genai import ChatGoogleGenerativeAI
-from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
+from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception
 import google.genai.errors
 from src.logger import get_logger
 
@@ -12,138 +11,146 @@ load_dotenv()
 
 logger = get_logger("llm_factory")
 
-# Rate limiting 설정
+# --------------------------------------------------------------------------- #
+# Rate limiter
+# --------------------------------------------------------------------------- #
+
 class RateLimiter:
-    """간단한 rate limiter"""
-    def __init__(self, requests_per_minute: int = 10):
-        self.requests_per_minute = requests_per_minute
-        self.last_request_time = 0
-        self.min_interval = 60.0 / requests_per_minute  # 초 단위
+    def __init__(self, requests_per_minute: int = 5):
+        self.min_interval = 60.0 / requests_per_minute
+        self.last_request_time = 0.0
 
     def wait_if_needed(self):
-        """필요시 요청 사이에 대기"""
-        current_time = time.time()
-        time_since_last = current_time - self.last_request_time
-
-        if time_since_last < self.min_interval:
-            wait_time = self.min_interval - time_since_last
-            time.sleep(wait_time)
-
+        elapsed = time.time() - self.last_request_time
+        if elapsed < self.min_interval:
+            time.sleep(self.min_interval - elapsed)
         self.last_request_time = time.time()
 
-# 글로벌 rate limiter 인스턴스
-rate_limiter = RateLimiter(requests_per_minute=5)  # 분당 5개 요청 (보수적으로)
+rate_limiter = RateLimiter(requests_per_minute=5)
 
-def is_rate_limit_error(exception):
-    """Rate limit 관련 에러인지 확인"""
-    if isinstance(exception, google.genai.errors.ClientError):
-        return "RESOURCE_EXHAUSTED" in str(exception) or "429" in str(exception)
+# --------------------------------------------------------------------------- #
+# 에러 분류
+# --------------------------------------------------------------------------- #
+
+def _is_retryable_error(e: Exception) -> bool:
+    """429 rate limit — 같은 모델에서 재시도"""
+    if isinstance(e, google.genai.errors.ClientError):
+        return "RESOURCE_EXHAUSTED" in str(e) or "429" in str(e)
     return False
 
+def _is_fallback_error(e: Exception) -> bool:
+    """503 unavailable — 다음 모델로 전환"""
+    if isinstance(e, google.genai.errors.ServerError):
+        return "503" in str(e) or "UNAVAILABLE" in str(e)
+    return False
+
+# --------------------------------------------------------------------------- #
+# 단일 모델 재시도 래퍼
+# --------------------------------------------------------------------------- #
+
 @retry(
-    stop=stop_after_attempt(3),
-    wait=wait_exponential(multiplier=1, min=4, max=60),
-    retry=retry_if_exception_type(google.genai.errors.ClientError),
-    before_sleep=lambda retry_state: logger.warning(
-        "Rate limit hit, retrying in %.1fs... (attempt %d/3)",
-        retry_state.next_action.sleep,
-        retry_state.attempt_number,
-    )
+    stop=stop_after_attempt(2),
+    wait=wait_exponential(multiplier=1, min=2, max=10),
+    retry=retry_if_exception(lambda e: _is_retryable_error(e) or _is_fallback_error(e)),
+    before_sleep=lambda s: logger.warning(
+        "Retry %d/2 in %.1fs... (%s)",
+        s.attempt_number, s.next_action.sleep, type(s.outcome.exception()).__name__,
+    ),
+    reraise=True,
 )
-def _call_with_retry(llm_instance, messages, **kwargs):
-    """Rate limit 처리를 포함한 LLM 호출"""
-    try:
-        # Rate limiting 적용
-        rate_limiter.wait_if_needed()
+def _invoke_single(llm_instance, messages, **kwargs):
+    rate_limiter.wait_if_needed()
+    return llm_instance.invoke(messages, **kwargs)
 
-        # 실제 호출
-        return llm_instance.invoke(messages, **kwargs)
-    except google.genai.errors.ClientError as e:
-        if is_rate_limit_error(e):
-            logger.warning("Rate limit exceeded: %s", e)
-            raise  # tenacity가 재시도 처리
-        else:
-            raise  # 다른 에러는 즉시 실패
+# --------------------------------------------------------------------------- #
+# Model Pool
+# --------------------------------------------------------------------------- #
 
-class RateLimitedLLM:
-    """Rate limiting이 적용된 LLM wrapper"""
-    def __init__(self, llm_instance):
-        self.llm = llm_instance
+# Google 모델 우선순위 (primary는 환경변수로 덮어씀)
+_GOOGLE_FALLBACK_MODELS = ["gemini-1.5-flash", "gemini-1.5-flash-8b"]
+_ANTHROPIC_FALLBACK_MODEL = "claude-3-5-haiku-20241022"
+
+
+def _build_model_pool() -> list:
+    """사용 가능한 API 키 기반으로 모델 인스턴스 리스트를 구성한다."""
+    pool = []
+    gemini_key = os.getenv("GEMINI_API_KEY")
+    anthropic_key = os.getenv("ANTHROPIC_API_KEY")
+    primary_provider = os.getenv("LLM_PROVIDER", "google").lower()
+    primary_model = os.getenv("LLM_MODEL", "")
+
+    if gemini_key:
+        google_models = [primary_model or "gemini-2.0-flash"] + _GOOGLE_FALLBACK_MODELS
+        seen: set[str] = set()
+        for m in google_models:
+            if m and m not in seen:
+                seen.add(m)
+                pool.append(ChatGoogleGenerativeAI(
+                    model=m,
+                    google_api_key=gemini_key,
+                    convert_system_message_to_human=True,
+                ))
+
+    if anthropic_key:
+        a_model = primary_model if primary_provider == "anthropic" else _ANTHROPIC_FALLBACK_MODEL
+        pool.append(ChatAnthropic(model=a_model, anthropic_api_key=anthropic_key))
+
+    if not pool:
+        raise ValueError("No LLM API key configured. Set GEMINI_API_KEY or ANTHROPIC_API_KEY.")
+
+    names = [getattr(m, "model", "?") for m in pool]
+    logger.info("Model pool ready: %s", " → ".join(names))
+    return pool
+
+
+class ModelPoolLLM:
+    """여러 모델을 순차 시도하는 LLM 풀. 503 발생 시 자동으로 다음 모델로 전환."""
+
+    def __init__(self, models: list):
+        self.models = models
 
     def invoke(self, messages, **kwargs):
-        return _call_with_retry(self.llm, messages, **kwargs)
+        last_exc: Exception | None = None
+        for i, model in enumerate(self.models):
+            model_name = getattr(model, "model", f"model[{i}]")
+            try:
+                result = _invoke_single(model, messages, **kwargs)
+                if i > 0:
+                    logger.info("[pool] recovered with %s", model_name)
+                return result
+            except Exception as e:
+                last_exc = e
+                if _is_fallback_error(e) or _is_retryable_error(e):
+                    logger.warning("[pool] %s failed (%s), trying next...", model_name, type(e).__name__)
+                    continue
+                raise  # 인증 오류 등 비복구 에러는 즉시 실패
+        logger.error("[pool] all %d models failed. last error: %s", len(self.models), last_exc)
+        raise last_exc  # type: ignore[misc]
+
+    def bind_tools(self, tools):
+        bound = [m.bind_tools(tools) for m in self.models]
+        return ModelPoolLLM(bound)
 
     def __getattr__(self, name):
-        """원본 LLM의 다른 메소드들도 접근 가능하도록"""
-        return getattr(self.llm, name)
+        return getattr(self.models[0], name)
 
-def get_fallback_model():
-    """Rate limit 초과 시 사용할 fallback 모델"""
-    # 현재 모델이 gemini-3-flash라면 gemini-1.5-flash로 전환
-    current_model = os.getenv("LLM_MODEL", "").lower()
-    if "gemini-3" in current_model or "gemini-2" in current_model:
-        logger.info("Switching to fallback model: gemini-2.0-flash")
-        return ChatGoogleGenerativeAI(
-            model="gemini-2.0-flash",
-            google_api_key=os.getenv("GEMINI_API_KEY"),
-            convert_system_message_to_human=True
-        )
-    return None
 
-def get_llm():
-    """향상된 LLM factory with rate limiting and fallback"""
-    provider = os.getenv("LLM_PROVIDER", "").lower()
-    model_name = os.getenv("LLM_MODEL", "")
+# --------------------------------------------------------------------------- #
+# Public API
+# --------------------------------------------------------------------------- #
 
-    if provider == "google":
-        try:
-            llm = ChatGoogleGenerativeAI(
-                model=model_name or "gemini-2.0-flash",
-                google_api_key=os.getenv("GEMINI_API_KEY"),
-                convert_system_message_to_human=True
-            )
-            # Rate limiting wrapper 적용
-            return RateLimitedLLM(llm)
-        except Exception as e:
-            logger.error("Failed to initialize Google LLM: %s", e)
-            # Fallback 시도
-            fallback = get_fallback_model()
-            if fallback:
-                logger.info("Using fallback model due to initialization error")
-                return RateLimitedLLM(fallback)
-            raise
+_pool_cache: ModelPoolLLM | None = None
 
-    elif provider == "anthropic":
-        try:
-            llm = ChatAnthropic(
-                model=model_name or "claude-3-5-sonnet-20240620",
-                anthropic_api_key=os.getenv("ANTHROPIC_API_KEY")
-            )
-            # Anthropic도 rate limiting 적용 (더 느슨하게)
-            rate_limiter.requests_per_minute = 50  # 분당 50개
-            return RateLimitedLLM(llm)
-        except Exception as e:
-            logger.error("Failed to initialize Anthropic LLM: %s", e)
-            raise
 
-    else:
-        raise ValueError(f"Unsupported LLM provider: {provider}. Supported: google, anthropic")
+def get_llm() -> ModelPoolLLM:
+    """프로세스당 1회 모델 풀을 구성하고 반환한다."""
+    global _pool_cache
+    if _pool_cache is None:
+        _pool_cache = ModelPoolLLM(_build_model_pool())
+    return _pool_cache
+
 
 def get_llm_without_rate_limit():
-    """Rate limiting 없이 LLM 인스턴스 반환 (테스트용)"""
-    provider = os.getenv("LLM_PROVIDER", "").lower()
-    model_name = os.getenv("LLM_MODEL", "")
-
-    if provider == "google":
-        return ChatGoogleGenerativeAI(
-            model=model_name or "gemini-1.5-flash",
-            google_api_key=os.getenv("GEMINI_API_KEY"),
-            convert_system_message_to_human=True
-        )
-    elif provider == "anthropic":
-        return ChatAnthropic(
-            model=model_name or "claude-3-5-sonnet-20240620",
-            anthropic_api_key=os.getenv("ANTHROPIC_API_KEY")
-        )
-    else:
-        raise ValueError(f"Unsupported LLM provider: {provider}")
+    """테스트용 — rate limit 없이 첫 번째 모델 반환."""
+    pool = _build_model_pool()
+    return pool[0] if pool else None

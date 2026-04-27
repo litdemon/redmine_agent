@@ -46,9 +46,24 @@ A LangGraph-based AI agent that manages Redmine tasks using natural language.
 - `tests/`: Unit and integration tests.
 
 ## Adding Skills
-Create a YAML file in `skills/`:
-```yaml
+`skills/<skill-name>/SKILL.md` 파일을 생성합니다:
+```markdown
+---
 name: "Bug Priority Rule"
-description: "Always set priority to Critical for bug tickets."
-actions: "IF issue_type == 'bug' THEN priority = 'Critical'"
+description: "버그 티켓은 항상 Critical 우선순위로 설정"
+intent_tags:
+  - "create_issue"
+  - "update_issue"
+keywords:
+  - "버그"
+  - "bug"
+priority: 2
+---
+
+## 버그 우선순위 규칙
+
+버그 유형 이슈 생성·수정 시 priority를 Critical(긴급)으로 설정한다.
 ```
+- `intent_tags`: 이 skill이 활성화될 intent 목록
+- `keywords`: intent 매칭 실패 시 fallback 키워드
+- `priority`: 숫자가 낮을수록 먼저 적용 (1이 최고 우선순위)

@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 from src.logger import get_logger
 from src.redmine_context import get_agent_info
 from src.scheduler import scheduler_manager
+from src.checkpointer import get_db_path
 from src.jobs import daily_report_job, on_webhook_issue_created, on_webhook_issue_updated, on_webhook_issue_closed
 
 load_dotenv()
@@ -27,27 +28,32 @@ class PromptResponse(BaseModel):
 # Lifespan context manager for startup and shutdown events
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup logic
-    try:
-        scheduler_manager.add_job(
-            daily_report_job,
-            'cron',
-            'daily_9am_report',
-            hour=9,
-            minute=0
-        )
-        logger.info("Scheduler started and fixed 9am job registered.")
-    except Exception as e:
-        logger.warning("Scheduler job registration failed: %s", e)
+    from src.agent import create_agent
+    from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-    yield
+    async with AsyncSqliteSaver.from_conn_string(get_db_path()) as checkpointer:
+        app.state.agent = create_agent(checkpointer)
+        logger.info("Agent initialized with AsyncSqliteSaver: %s", get_db_path())
 
-    # Shutdown logic
-    try:
-        scheduler_manager.scheduler.shutdown()
-        logger.info("Scheduler shutdown completed.")
-    except Exception as e:
-        logger.warning("Scheduler shutdown error: %s", e)
+        try:
+            scheduler_manager.add_job(
+                daily_report_job,
+                'cron',
+                'daily_9am_report',
+                hour=9,
+                minute=0
+            )
+            logger.info("Scheduler started and fixed 9am job registered.")
+        except Exception as e:
+            logger.warning("Scheduler job registration failed: %s", e)
+
+        yield
+
+        try:
+            scheduler_manager.scheduler.shutdown()
+            logger.info("Scheduler shutdown completed.")
+        except Exception as e:
+            logger.warning("Scheduler shutdown error: %s", e)
 
 app = FastAPI(title="Redmine Task Management Agent API", lifespan=lifespan)
 
@@ -68,9 +74,14 @@ async def redmine_webhook(request: Request, background_tasks: BackgroundTasks):
         if agent_id and author_id == agent_id:
             logger.debug("Skipping webhook: issue #%s created by agent", issue_id)
             return {"status": "skipped", "reason": "agent_created"}
-        background_tasks.add_task(on_webhook_issue_created, issue_id, subject)
+        background_tasks.add_task(on_webhook_issue_created, issue_id, subject, issue)
     elif action == "updated":
         journal = inner_payload.get("journal", {})
+        journal_user_id = journal.get("user", {}).get("id")
+        agent_id = get_agent_info()["id"]
+        if agent_id and journal_user_id == agent_id:
+            logger.debug("Skipping webhook: issue #%s updated by agent", issue_id)
+            return {"status": "skipped", "reason": "agent_updated"}
         background_tasks.add_task(on_webhook_issue_updated, issue_id, subject, journal)
     elif action == "closed":
         background_tasks.add_task(on_webhook_issue_closed, issue_id, subject)
@@ -90,8 +101,6 @@ async def handle_user_prompt(request: PromptRequest):
     try:
         logger.info("Received prompt from user %s: %.100s...", request.user_id, request.prompt)
 
-        # Agent 실행
-        from src.agent import agent
         from langchain_core.messages import HumanMessage
 
         state = {
@@ -108,7 +117,13 @@ async def handle_user_prompt(request: PromptRequest):
         }
 
         start_time = time.monotonic()
-        result = await agent.ainvoke(state)
+        result = await request.app.state.agent.ainvoke(
+            state,
+            config={
+                "recursion_limit": 15,
+                "configurable": {"thread_id": f"user-{request.user_id}"},
+            },
+        )
         elapsed_ms = (time.monotonic() - start_time) * 1000
 
         response_text = result.get('final_answer', '응답을 생성할 수 없습니다.')

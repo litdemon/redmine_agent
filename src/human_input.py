@@ -1,20 +1,23 @@
 import sys
 from langchain_core.messages import HumanMessage
-from src.agent import agent
+from langgraph.checkpoint.memory import MemorySaver
+from src.agent import create_agent
 
 def human_input(user_input=None):
     print("Redmine Task Management Agent (CLI)")
     print("Type 'exit' to quit.")
-    
-    # Initialize state
+
+    agent = create_agent(MemorySaver())
+
     state = {
         "messages": [],
-        "user_id": "1", # Default for testing
+        "user_id": "1",
         "intent": "",
         "tool_calls": [],
         "tool_results": [],
         "rag_context": "",
         "active_skills": [],
+        "mcp_tools": [],
         "error": None,
         "final_answer": None
     }
@@ -24,16 +27,16 @@ def human_input(user_input=None):
             user_input = input("\nUser: ")
         if user_input.lower() in ["exit", "quit"]:
             break
-        
-        # Add user message to state
+
         state["messages"].append(HumanMessage(content=user_input))
-        
-        # Run agent
-        result = agent.invoke(state)
-        
-        # Update state with result
+
+        result = agent.invoke(
+            state,
+            config={"configurable": {"thread_id": "cli-session"}},
+        )
+
         state = result
-        
+
         if state.get("final_answer"):
             print(f"\nAgent: {state['final_answer']}")
         elif state.get("error"):

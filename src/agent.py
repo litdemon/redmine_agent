@@ -10,7 +10,7 @@ from src.nodes.mcp_loader import mcp_loader_node
 
 from src.nodes.alert import alert_node
 
-def create_agent():
+def create_agent(checkpointer=None):
     workflow = StateGraph(AgentState)
 
     # Define Nodes
@@ -61,6 +61,4 @@ def create_agent():
 
     workflow.add_edge("tool_executor", "llm") # Return to LLM after tool execution
 
-    return workflow.compile()
-
-agent = create_agent()
+    return workflow.compile(checkpointer=checkpointer)

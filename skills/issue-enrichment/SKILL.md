@@ -3,6 +3,7 @@ name: "Issue Enrichment"
 description: "신규 이슈 설명 보강 및 attribute 자동 기입"
 intent_tags:
   - "create_issue"
+  - "update_issue"
 keywords:
   - "생성"
   - "신규"
@@ -10,6 +11,10 @@ keywords:
   - "등록"
   - "만들어"
   - "추가"
+  - "업데이트"
+  - "수정"
+  - "검토"
+  - "보강"
 priority: 3
 ---
 
@@ -30,7 +35,7 @@ Trigger: 사용자가 이슈를 생성했거나 새 이슈 분석 요청 시
 
 ```
 ---
-🤖 **PM Agent 분석** _({today})_
+[PM Agent 분석] ({today})
 
 **유형:** 버그 / 기능 / 개선
 

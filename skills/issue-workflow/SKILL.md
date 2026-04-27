@@ -20,7 +20,7 @@ priority: 1
 ---
 
 ## Creating a new issue
-Always use status_id: 1 (신규), assigned_to_id: 7 (Gemini Agent), and start_date: [today].
+Always use project_id: 2, status_id: 1 (신규), assigned_to_id: 7 (Gemini Agent), and start_date: [today].
 
 ## Closing or completing an issue
 Triggers: 완료, 다 했어, 끝났어, 종료, close
