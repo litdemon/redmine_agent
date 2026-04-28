@@ -154,3 +154,25 @@ def get_llm_without_rate_limit():
     """테스트용 — rate limit 없이 첫 번째 모델 반환."""
     pool = _build_model_pool()
     return pool[0] if pool else None
+
+
+def get_cheap_llm():
+    """skill/tool 선택용 빠르고 저렴한 LLM. Groq → Gemini flash-8b → 메인 풀 순서."""
+    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    if groq_key:
+        from langchain_groq import ChatGroq
+        return ChatGroq(
+            model=os.getenv("GROQ_ROUTER_MODEL", "llama-3.1-8b-instant"),
+            api_key=groq_key,
+            temperature=0,
+            max_tokens=256,
+        )
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if gemini_key:
+        return ChatGoogleGenerativeAI(
+            model="gemini-1.5-flash-8b",
+            google_api_key=gemini_key,
+            convert_system_message_to_human=True,
+            temperature=0,
+        )
+    return get_llm().models[0]

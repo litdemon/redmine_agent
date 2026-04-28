@@ -112,6 +112,7 @@ async def handle_user_prompt(request: PromptRequest):
             "rag_context": "",
             "active_skills": [],
             "mcp_tools": [],
+            "selected_tool_names": [],
             "error": None,
             "final_answer": None
         }

@@ -12,48 +12,6 @@ load_dotenv()
 
 _MEMORY_SERVER = "memory"
 
-# intent별 redmine-mcp 허용 툴 집합
-# memory 서버 툴은 서버명(_MEMORY_SERVER)으로 판별해 모든 intent에 포함
-INTENT_TOOL_GROUPS: dict[str, set[str]] = {
-    "create_issue": {
-        "issues_create", "issues_get", "issues_list",
-        "projects_list", "projects_get",
-        "trackers_list", "issue_statuses_list",
-        "enumerations_issue_priorities_list",
-        "users_list", "users_get", "my_account_get",
-        "issue_categories_list", "versions_list", "custom_fields_list",
-        "attachments_upload",
-    },
-    "query_issue": {
-        "issues_list", "search", "queries_list",
-        "projects_list", "projects_get",
-        "trackers_list", "issue_statuses_list",
-        "enumerations_issue_priorities_list",
-        "users_list", "my_account_get",
-        "issue_categories_list", "versions_list",
-    },
-    "read_issue": {
-        "issues_get",
-        "issue_relations_list", "issue_relations_get",
-        "attachments_get",
-        "projects_get", "users_get", "my_account_get",
-    },
-    "update_issue": {
-        "issues_update", "issues_get", "issues_list",
-        "issue_statuses_list", "trackers_list",
-        "enumerations_issue_priorities_list",
-        "users_list", "users_get", "my_account_get",
-        "issue_categories_list", "versions_list",
-        "issue_relations_create", "issue_relations_delete",
-        "attachments_upload",
-    },
-    "check_unassigned": {
-        # agent.py에서 alert_node로 먼저 분기되지만 방어적으로 유지
-        "issues_list", "projects_list", "users_list", "my_account_get",
-    },
-    "unknown": set(),  # 일반 대화 — Redmine 툴 불필요
-}
-
 
 def _load_system_prompt() -> str:
     prompt_path = "config/system_prompt.md"
@@ -80,11 +38,11 @@ def llm_node(state: AgentState) -> dict:
 
     mcp_tools = state.get("mcp_tools") or []
     intent = state.get("intent", "unknown")
-    allowed_names = INTENT_TOOL_GROUPS.get(intent, set())
+    selected = set(state.get("selected_tool_names") or [])
 
     filtered_tools = [
         t for t in mcp_tools
-        if t.get("server") == _MEMORY_SERVER or t["name"] in allowed_names
+        if t.get("server") == _MEMORY_SERVER or t["name"] in selected
     ]
 
     tool_schemas = [

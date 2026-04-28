@@ -18,6 +18,7 @@ def human_input(user_input=None):
         "rag_context": "",
         "active_skills": [],
         "mcp_tools": [],
+        "selected_tool_names": [],
         "error": None,
         "final_answer": None
     }
