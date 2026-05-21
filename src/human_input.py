@@ -2,12 +2,13 @@ import sys
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import MemorySaver
 from src.agent import create_agent
+from src.domains.redmine import RedmineDomainAdapter
 
 def human_input(user_input=None):
     print("Redmine Task Management Agent (CLI)")
     print("Type 'exit' to quit.")
 
-    agent = create_agent(MemorySaver())
+    agent = create_agent(MemorySaver(), domain=RedmineDomainAdapter())
 
     state = {
         "messages": [],

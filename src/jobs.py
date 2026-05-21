@@ -14,6 +14,7 @@ async def _run_agent_task_async(
     thread_id: str = "default",
 ) -> dict:
     from src.agent import create_agent
+    from src.domains.redmine import RedmineDomainAdapter
     from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
     from langgraph.errors import GraphRecursionError
 
@@ -32,7 +33,7 @@ async def _run_agent_task_async(
     }
     try:
         async with AsyncSqliteSaver.from_conn_string(get_db_path()) as checkpointer:
-            job_agent = create_agent(checkpointer)
+            job_agent = create_agent(checkpointer, domain=RedmineDomainAdapter())
             result = await job_agent.ainvoke(
                 state,
                 config={
@@ -59,7 +60,7 @@ def daily_report_job():
     for pid in project_ids:
         logger.info("Running daily report for Project ID: %s", pid)
         run_agent_task(
-            f"Project ID {pid}의 현재 진행 상황을 요약해서 보고해줘.",
+            f"Project ID {pid}의 지난 7일간의 일감 진행 상황을 요약해서 보고해줘.",
             thread_id=f"report-{today}-{pid}",
         )
 

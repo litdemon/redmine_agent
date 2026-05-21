@@ -5,10 +5,9 @@ from src.nodes.mcp_loader import mcp_loader_node
 from src.nodes.tool_selector import tool_selector_node
 from src.nodes.llm import llm_node
 from src.nodes.tool_executor import tool_executor_node
-from src.nodes.alert import alert_node
 
 
-def create_agent(checkpointer=None):
+def create_agent(checkpointer=None, domain=None):
     workflow = StateGraph(AgentState)
 
     workflow.add_node("skill_selector", skill_selector_node)
@@ -16,24 +15,35 @@ def create_agent(checkpointer=None):
     workflow.add_node("tool_selector", tool_selector_node)
     workflow.add_node("llm", llm_node)
     workflow.add_node("tool_executor", tool_executor_node)
-    workflow.add_node("alert", alert_node)
+
+    short_circuit: dict = {}
+    if domain is not None:
+        for name, fn in domain.extra_nodes().items():
+            workflow.add_node(name, fn)
+            workflow.add_edge(name, END)
+        short_circuit = domain.short_circuit_intents()
+        from src.nodes.router import register_intents
+        register_intents(domain.intent_descriptions())
 
     workflow.set_entry_point("skill_selector")
 
     def route_after_skill_selector(state: AgentState):
-        if state.get("intent") == "check_unassigned":
-            return "alert"
+        intent = state.get("intent")
+        if intent in short_circuit:
+            return short_circuit[intent]
         return "mcp_loader"
+
+    routing_map = {"mcp_loader": "mcp_loader"}
+    routing_map.update({node: node for node in short_circuit.values()})
 
     workflow.add_conditional_edges(
         "skill_selector",
         route_after_skill_selector,
-        {"alert": "alert", "mcp_loader": "mcp_loader"},
+        routing_map,
     )
 
     workflow.add_edge("mcp_loader", "tool_selector")
     workflow.add_edge("tool_selector", "llm")
-    workflow.add_edge("alert", END)
 
     def should_continue(state: AgentState):
         if state.get("tool_calls"):

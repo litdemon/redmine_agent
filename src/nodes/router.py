@@ -1,4 +1,6 @@
 import os
+import re
+import yaml
 from dotenv import load_dotenv
 from src.logger import get_logger
 from src.state import AgentState
@@ -6,7 +8,7 @@ from src.state import AgentState
 load_dotenv()
 logger = get_logger("router")
 
-INTENT_DESCRIPTIONS = {
+_FALLBACK_INTENTS: dict[str, str] = {
     "create_issue":     "새 이슈/일감/티켓 생성 요청",
     "query_issue":      "이슈 목록 조회, 검색, 전체 현황 확인 요청",
     "read_issue":       "특정 이슈 번호의 상세 내용, 댓글, 진행 상황 열람 요청",
@@ -15,12 +17,30 @@ INTENT_DESCRIPTIONS = {
     "unknown":          "위 카테고리에 해당하지 않는 일반 대화 또는 기타 요청",
 }
 
-_SYSTEM_PROMPT = """You are an intent classifier for a Redmine task management agent.
+def _load_intents_from_config() -> dict[str, str]:
+    path = "config/intents.yaml"
+    try:
+        with open(path, encoding="utf-8") as f:
+            return yaml.safe_load(f).get("intents", {})
+    except Exception:
+        return {}
+
+INTENT_DESCRIPTIONS: dict[str, str] = _load_intents_from_config() or dict(_FALLBACK_INTENTS)
+
+_SYSTEM_TEMPLATE = """You are an intent classifier for a task management agent.
 Classify the user's message into exactly one of the following intents:
 {intent_list}
-Reply with ONLY the intent key. No explanation, no punctuation.""".format(
-    intent_list="\n".join(f"- {k}: {v}" for k, v in INTENT_DESCRIPTIONS.items())
-)
+Reply with ONLY the intent key. No explanation, no punctuation."""
+
+
+def register_intents(intents: dict[str, str]) -> None:
+    INTENT_DESCRIPTIONS.update(intents)
+
+
+def _build_system_prompt() -> str:
+    return _SYSTEM_TEMPLATE.format(
+        intent_list="\n".join(f"- {k}: {v}" for k, v in INTENT_DESCRIPTIONS.items())
+    )
 
 
 def _classify_with_groq(message: str) -> str:
@@ -33,7 +53,7 @@ def _classify_with_groq(message: str) -> str:
         max_tokens=20,
     )
     response = llm.invoke([
-        {"role": "system", "content": _SYSTEM_PROMPT},
+        {"role": "system", "content": _build_system_prompt()},
         {"role": "user", "content": message},
     ])
     intent = response.content.strip().lower().split()[0]

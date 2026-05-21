@@ -56,10 +56,11 @@ class ChatRequest(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from src.agent import create_agent
+    from src.domains.redmine import RedmineDomainAdapter
     from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
     async with AsyncSqliteSaver.from_conn_string(get_db_path()) as checkpointer:
-        app.state.agent = create_agent(checkpointer)
+        app.state.agent = create_agent(checkpointer, domain=RedmineDomainAdapter())
         logger.info("Agent initialized with AsyncSqliteSaver: %s", get_db_path())
 
         try:
