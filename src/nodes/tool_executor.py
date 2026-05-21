@@ -37,7 +37,7 @@ async def _call_mcp_tool(server_name: str, tool_name: str, tool_args: dict) -> s
     servers = _load_mcp_config()
     server_config = servers.get(server_name)
     if not server_config:
-        raise ValueError(f"MCP server '{server_name}' not found in .mcp.json")
+        raise ValueError(f"MCP server '{server_name}' not found in config/mcp.json")
 
     env = {k: os.path.expandvars(v) for k, v in server_config.get("env", {}).items()}
     server_params = StdioServerParameters(

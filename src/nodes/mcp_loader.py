@@ -46,21 +46,10 @@ def _sanitize_schema(obj: object) -> object:
 
 
 def _load_mcp_config() -> dict:
-    candidates = [".mcp.json", "config/mcp.json"]
-    found = [p for p in candidates if os.path.exists(p)]
-
-    if len(found) > 1:
-        logger.warning(
-            "MCP 설정 파일이 여러 개 감지되었습니다: %s — 하나로 통일해 주세요. "
-            "현재는 %s 를 우선 사용합니다.",
-            found,
-            found[0],
-        )
-
-    if not found:
+    path = "config/mcp.json"
+    if not os.path.exists(path):
         return {}
-
-    with open(found[0]) as f:
+    with open(path) as f:
         return json.load(f).get("mcpServers", {})
 
 
