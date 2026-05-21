@@ -3,20 +3,20 @@ from src.logger import get_logger
 from src.state import AgentState
 from src.factory.llm_factory import get_cheap_llm
 from src.nodes.skill_loader import _build_index, _format_skill
-from src.nodes.router import _classify_with_keywords
+from src.nodes.router import INTENT_DESCRIPTIONS, _classify_with_keywords
 
 logger = get_logger("skill_selector")
 
-_INTENTS = {"check_unassigned", "create_issue", "query_issue", "read_issue", "update_issue", "unknown"}
+_SYSTEM = """You are a skill selector for a task management agent.
 
-_SYSTEM = """You are a skill selector for a Redmine PM agent.
+Available intents: {intent_options}
 
 Available skills (name: description):
 {skill_list}
 
 Given the user message, select the relevant skills and determine the intent.
-Respond with JSON only — no explanation, no markdown fences:
-{{"intent": "check_unassigned|create_issue|query_issue|read_issue|update_issue|unknown", "skill_names": ["name1"]}}"""
+Respond with JSON only, no explanation, no markdown fences:
+{{"intent": "{intent_options}", "skill_names": ["name1"]}}"""
 
 _skill_index: dict | None = None
 
@@ -69,7 +69,8 @@ def skill_selector_node(state: AgentState) -> dict:
 
     try:
         llm = get_cheap_llm()
-        prompt = _SYSTEM.format(skill_list=skill_list)
+        intent_options = "|".join(INTENT_DESCRIPTIONS.keys())
+        prompt = _SYSTEM.format(skill_list=skill_list, intent_options=intent_options)
         response = llm.invoke([
             {"role": "system", "content": prompt},
             {"role": "user", "content": message},
@@ -80,7 +81,7 @@ def skill_selector_node(state: AgentState) -> dict:
         data = json.loads(raw)
 
         intent = data.get("intent", "unknown")
-        if intent not in _INTENTS:
+        if intent not in INTENT_DESCRIPTIONS:
             intent = "unknown"
 
         skill_names = set(data.get("skill_names") or [])

@@ -63,15 +63,12 @@ class TestAgentEndToEnd(unittest.TestCase):
     """run_agent_task → agent.invoke 전체 경로 검증"""
 
     @patch("src.nodes.llm.get_llm")
-    @patch("src.nodes.rag.QdrantClient")
-    def test_run_agent_task_returns_answer(self, mock_qdrant, mock_get_llm):
+    def test_run_agent_task_returns_answer(self, mock_get_llm):
         from langchain_core.messages import AIMessage
 
-        mock_qdrant.return_value.get_collections.return_value.collections = []
-
         mock_llm = MagicMock()
-        mock_llm.bind_tools.return_value.invoke.return_value = AIMessage(
-            content="현재 진행 중인 이슈는 3개입니다."
+        mock_llm.bind_tools.return_value.ainvoke = AsyncMock(
+            return_value=AIMessage(content="현재 진행 중인 이슈는 3개입니다.")
         )
         mock_get_llm.return_value = mock_llm
 
@@ -80,21 +77,18 @@ class TestAgentEndToEnd(unittest.TestCase):
         self.assertEqual(result.get("final_answer"), "현재 진행 중인 이슈는 3개입니다.")
 
     @patch("src.nodes.llm.get_llm")
-    @patch("src.nodes.rag.QdrantClient")
-    def test_run_agent_task_with_tool_calls(self, mock_qdrant, mock_get_llm):
-        from langchain_core.messages import AIMessage, ToolMessage
-
-        mock_qdrant.return_value.get_collections.return_value.collections = []
+    def test_run_agent_task_with_tool_calls(self, mock_get_llm):
+        from langchain_core.messages import AIMessage
 
         mock_llm = MagicMock()
-        # 1차 호출: tool_calls 포함 AIMessage
         first_response = AIMessage(
             content="",
             tool_calls=[{"name": "issues_list", "args": {"project_id": "2"}, "id": "call_1", "type": "tool_call"}]
         )
-        # 2차 호출: 최종 답변
         second_response = AIMessage(content="이슈 목록을 조회했습니다.")
-        mock_llm.bind_tools.return_value.invoke.side_effect = [first_response, second_response]
+        mock_llm.bind_tools.return_value.ainvoke = AsyncMock(
+            side_effect=[first_response, second_response]
+        )
         mock_get_llm.return_value = mock_llm
 
         from src.jobs import run_agent_task

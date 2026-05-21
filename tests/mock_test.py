@@ -1,5 +1,6 @@
+import asyncio
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, AsyncMock, patch
 from langchain_core.messages import HumanMessage, AIMessage
 from src.state import AgentState
 from src.nodes.router import router_node
@@ -17,8 +18,8 @@ class TestAgentLogic(unittest.TestCase):
         from langchain_core.messages import AIMessage
         mock_llm = MagicMock()
         mock_response = AIMessage(content="I will create an issue for you.")
-        mock_llm.bind_tools.return_value.invoke.return_value = mock_response
-        mock_llm.invoke.return_value = mock_response
+        mock_llm.bind_tools.return_value.ainvoke = AsyncMock(return_value=mock_response)
+        mock_llm.ainvoke = AsyncMock(return_value=mock_response)
         mock_get_llm.return_value = mock_llm
 
         state = {
@@ -28,7 +29,7 @@ class TestAgentLogic(unittest.TestCase):
             "intent": "create_issue",
             "mcp_tools": []
         }
-        result = llm_node(state)
+        result = asyncio.run(llm_node(state))
         self.assertEqual(result["final_answer"], "I will create an issue for you.")
 
 if __name__ == "__main__":

@@ -1,4 +1,3 @@
-import os
 import yaml
 from src.nodes.alert import alert_node
 
@@ -29,3 +28,6 @@ class RedmineDomainAdapter:
 
     def intent_descriptions(self) -> dict[str, str]:
         return _load_intent_descriptions()
+
+    def keyword_rules(self):
+        return {"check_unassigned": ("미할당", "누락", "unassigned", "미처리")}

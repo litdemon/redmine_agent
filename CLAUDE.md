@@ -19,13 +19,12 @@ This project is an AI-powered agent built with **LangGraph** to manage Redmine t
 ## 🏗 Architecture & Logic Flow
 
 The agent operates in `src/agent.py` using a structured workflow:
-1.  **Router (`src/nodes/router.py`)**: Classifies user messages into intents (e.g., `create_issue`, `query_issue`).
-2.  **RAG (`src/nodes/rag.py`)**: Fetches relevant context from Qdrant.
-3.  **Skill Loader (`src/nodes/skill_loader.py`)**: Loads custom rules from `skills/*.yaml`.
-4.  **MCP Loader (`src/nodes/mcp_loader.py`)**: Dynamically discovers tools from `.mcp.json`.
-5.  **LLM (`src/nodes/llm.py`)**: Generates tool calls or final answers based on filtered tools per intent.
-6.  **Tool Executor (`src/nodes/tool_executor.py`)**: Executes both built-in (`src/tools/`) and MCP tools.
-7.  **Alert (`src/nodes/alert.py`)**: Specifically handles proactive tasks like checking unassigned issues.
+1.  **Skill Selector (`src/nodes/skill_selector.py`)**: Cheap LLM call — classifies intent and selects relevant skills from `skills/*.yaml`. Routes `check_unassigned` directly to Alert.
+2.  **MCP Loader (`src/nodes/mcp_loader.py`)**: Discovers all available tools from `.mcp.json` or `config/mcp.json` (cached per process).
+3.  **Tool Selector (`src/nodes/tool_selector.py`)**: Cheap LLM call — filters the full tool list down to the subset relevant to the current intent.
+4.  **LLM (`src/nodes/llm.py`)**: Full LLM call — generates tool calls or the final answer using only the selected tools.
+5.  **Tool Executor (`src/nodes/tool_executor.py`)**: Executes built-in tools (`src/tools/`) and MCP tools. Loops back to LLM until no more tool calls.
+6.  **Alert (`src/nodes/alert.py`)**: Handles `check_unassigned` proactive tasks; terminates without going through LLM.
 
 ---
 
@@ -63,7 +62,7 @@ cp .env.example .env  # Fill in API keys and Redmine credentials
 
 ### Testing
 - **Run all tests:** `pytest`
-- **Core logic tests:** `pytest tests/test_core.py`
+- **Integration tests:** `pytest tests/test_integration.py`
 
 ---
 

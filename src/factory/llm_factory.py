@@ -1,3 +1,4 @@
+import asyncio
 import os
 import time
 from dotenv import load_dotenv
@@ -20,7 +21,13 @@ class RateLimiter:
         self.min_interval = 60.0 / requests_per_minute
         self.last_request_time = 0.0
 
-    def wait_if_needed(self):
+    async def wait_if_needed(self):
+        elapsed = time.time() - self.last_request_time
+        if elapsed < self.min_interval:
+            await asyncio.sleep(self.min_interval - elapsed)
+        self.last_request_time = time.time()
+
+    def wait_if_needed_sync(self):
         elapsed = time.time() - self.last_request_time
         if elapsed < self.min_interval:
             time.sleep(self.min_interval - elapsed)
@@ -59,8 +66,23 @@ def _is_fallback_error(e: Exception) -> bool:
     reraise=True,
 )
 def _invoke_single(llm_instance, messages, **kwargs):
-    rate_limiter.wait_if_needed()
+    rate_limiter.wait_if_needed_sync()
     return llm_instance.invoke(messages, **kwargs)
+
+
+@retry(
+    stop=stop_after_attempt(2),
+    wait=wait_exponential(multiplier=1, min=2, max=10),
+    retry=retry_if_exception(lambda e: _is_retryable_error(e) or _is_fallback_error(e)),
+    before_sleep=lambda s: logger.warning(
+        "Retry %d/2 in %.1fs... (%s)",
+        s.attempt_number, s.next_action.sleep, type(s.outcome.exception()).__name__,
+    ),
+    reraise=True,
+)
+async def _ainvoke_single(llm_instance, messages, **kwargs):
+    await rate_limiter.wait_if_needed()
+    return await llm_instance.ainvoke(messages, **kwargs)
 
 # --------------------------------------------------------------------------- #
 # Model Pool
@@ -124,6 +146,24 @@ class ModelPoolLLM:
                     logger.warning("[pool] %s failed (%s), trying next...", model_name, type(e).__name__)
                     continue
                 raise  # 인증 오류 등 비복구 에러는 즉시 실패
+        logger.error("[pool] all %d models failed. last error: %s", len(self.models), last_exc)
+        raise last_exc  # type: ignore[misc]
+
+    async def ainvoke(self, messages, **kwargs):
+        last_exc: Exception | None = None
+        for i, model in enumerate(self.models):
+            model_name = getattr(model, "model", f"model[{i}]")
+            try:
+                result = await _ainvoke_single(model, messages, **kwargs)
+                if i > 0:
+                    logger.info("[pool] recovered with %s", model_name)
+                return result
+            except Exception as e:
+                last_exc = e
+                if _is_fallback_error(e) or _is_retryable_error(e):
+                    logger.warning("[pool] %s failed (%s), trying next...", model_name, type(e).__name__)
+                    continue
+                raise
         logger.error("[pool] all %d models failed. last error: %s", len(self.models), last_exc)
         raise last_exc  # type: ignore[misc]
 

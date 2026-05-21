@@ -22,8 +22,10 @@ def create_agent(checkpointer=None, domain=None):
             workflow.add_node(name, fn)
             workflow.add_edge(name, END)
         short_circuit = domain.short_circuit_intents()
-        from src.nodes.router import register_intents
+        from src.nodes.router import register_intents, register_keyword_rules
         register_intents(domain.intent_descriptions())
+        if hasattr(domain, "keyword_rules"):
+            register_keyword_rules(domain.keyword_rules())
 
     workflow.set_entry_point("skill_selector")
 

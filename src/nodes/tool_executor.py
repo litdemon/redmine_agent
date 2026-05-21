@@ -1,4 +1,3 @@
-import json
 import os
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -7,6 +6,7 @@ from src.logger import get_logger
 from src.state import AgentState
 from src.tools.redmine_tools import save_skill
 from src.tools.schedule_tools import manage_schedule
+from src.nodes.mcp_loader import _load_mcp_config
 
 logger = get_logger("tool_executor")
 
@@ -14,14 +14,6 @@ BUILTIN_TOOLS = {
     "save_skill": save_skill,
     "manage_schedule": manage_schedule,
 }
-
-
-def _load_mcp_config() -> dict:
-    config_path = ".mcp.json"
-    if not os.path.exists(config_path):
-        return {}
-    with open(config_path) as f:
-        return json.load(f).get("mcpServers", {})
 
 
 def _coerce_args(tool_name: str, args: dict) -> dict:
