@@ -1,7 +1,12 @@
+import json
 import os
 import time
+import uuid
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request, BackgroundTasks, HTTPException
+from typing import List
+from fastapi import FastAPI, Request, BackgroundTasks, HTTPException, Cookie
+from fastapi.responses import StreamingResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import uvicorn
 from dotenv import load_dotenv
@@ -15,6 +20,18 @@ load_dotenv()
 
 logger = get_logger("server")
 
+_FRONTEND_DIST = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend", "dist")
+
+_NODE_STATUS = {
+    "skill_selector": "스킬 분석 중...",
+    "mcp_loader": "도구 로드 중...",
+    "tool_selector": "도구 선택 중...",
+    "llm": "응답 생성 중...",
+    "tool_executor": "도구 실행 중...",
+    "alert": "알림 확인 중...",
+}
+
+
 # Pydantic models for API
 class PromptRequest(BaseModel):
     prompt: str
@@ -24,6 +41,16 @@ class PromptResponse(BaseModel):
     response: str
     user_id: str
     status: str = "success"
+
+class ChatMessage(BaseModel):
+    role: str
+    content: str
+
+class ChatRequest(BaseModel):
+    message: str
+    history: List[ChatMessage] = []
+    session_id: str = ""
+
 
 # Lifespan context manager for startup and shutdown events
 @asynccontextmanager
@@ -36,6 +63,7 @@ async def lifespan(app: FastAPI):
         logger.info("Agent initialized with AsyncSqliteSaver: %s", get_db_path())
 
         try:
+            scheduler_manager.start()
             scheduler_manager.add_job(
                 daily_report_job,
                 'cron',
@@ -50,12 +78,73 @@ async def lifespan(app: FastAPI):
         yield
 
         try:
-            scheduler_manager.scheduler.shutdown()
+            if scheduler_manager._initialized and scheduler_manager.scheduler.running:
+                scheduler_manager.scheduler.shutdown()
             logger.info("Scheduler shutdown completed.")
         except Exception as e:
             logger.warning("Scheduler shutdown error: %s", e)
 
 app = FastAPI(title="Redmine Task Management Agent API", lifespan=lifespan)
+
+
+@app.post("/chat")
+async def chat_endpoint(chat_request: ChatRequest, request: Request):
+    """SSE 스트리밍 채팅 엔드포인트 (웹 UI용)"""
+    from langchain_core.messages import HumanMessage, AIMessage
+
+    history_messages = []
+    for m in chat_request.history:
+        if m.role == "user":
+            history_messages.append(HumanMessage(content=m.content))
+        else:
+            history_messages.append(AIMessage(content=m.content))
+    history_messages.append(HumanMessage(content=chat_request.message))
+
+    state = {
+        "messages": history_messages,
+        "user_id": "web_user",
+        "intent": "",
+        "tool_calls": [],
+        "tool_results": [],
+        "rag_context": "",
+        "active_skills": [],
+        "mcp_tools": [],
+        "selected_tool_names": [],
+        "error": None,
+        "final_answer": None,
+    }
+    session_id = chat_request.session_id or str(uuid.uuid4())
+    config = {"recursion_limit": 15, "configurable": {"thread_id": f"web-{session_id}"}}
+
+    async def event_generator():
+        try:
+            async for event in request.app.state.agent.astream_events(state, config=config, version="v2"):
+                kind = event["event"]
+                name = event.get("name", "")
+
+                if kind == "on_chat_model_stream":
+                    chunk = event["data"].get("chunk")
+                    if chunk and hasattr(chunk, "content") and chunk.content:
+                        content = chunk.content
+                        if isinstance(content, list):
+                            content = "".join(
+                                c.get("text", "") if isinstance(c, dict) else str(c)
+                                for c in content
+                            )
+                        if content:
+                            yield f"data: {json.dumps({'type': 'token', 'content': content})}\n\n"
+
+                elif kind == "on_chain_start" and name in _NODE_STATUS:
+                    yield f"data: {json.dumps({'type': 'status', 'content': _NODE_STATUS[name]})}\n\n"
+
+        except Exception as e:
+            logger.exception("SSE stream error")
+            yield f"data: {json.dumps({'type': 'error', 'content': str(e)})}\n\n"
+        finally:
+            yield "data: [DONE]\n\n"
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
 
 @app.post("/webhook/redmine")
 async def redmine_webhook(request: Request, background_tasks: BackgroundTasks):
@@ -88,24 +177,17 @@ async def redmine_webhook(request: Request, background_tasks: BackgroundTasks):
 
     return {"status": "accepted", "action": action, "issue_id": issue_id}
 
-@app.post("/prompt", response_model=PromptResponse)
-async def handle_user_prompt(request: PromptRequest):
-    """
-    사용자로부터 평문 prompt를 받아서 Agent를 실행하고 결과를 반환합니다.
 
-    사용 예시:
-    curl -X POST "http://localhost:5000/prompt" \
-         -H "Content-Type: application/json" \
-         -d '{"prompt": "Redmine 프로젝트 현황을 보고해줘", "user_id": "user123"}'
-    """
+@app.post("/prompt", response_model=PromptResponse)
+async def handle_user_prompt(prompt_request: PromptRequest, request: Request):
     try:
-        logger.info("Received prompt from user %s: %.100s...", request.user_id, request.prompt)
+        logger.info("Received prompt from user %s: %.100s...", prompt_request.user_id, prompt_request.prompt)
 
         from langchain_core.messages import HumanMessage
 
         state = {
-            "messages": [HumanMessage(content=request.prompt)],
-            "user_id": request.user_id,
+            "messages": [HumanMessage(content=prompt_request.prompt)],
+            "user_id": prompt_request.user_id,
             "intent": "",
             "tool_calls": [],
             "tool_results": [],
@@ -122,14 +204,12 @@ async def handle_user_prompt(request: PromptRequest):
             state,
             config={
                 "recursion_limit": 15,
-                "configurable": {"thread_id": f"user-{request.user_id}"},
+                "configurable": {"thread_id": f"user-{prompt_request.user_id}"},
             },
         )
         elapsed_ms = (time.monotonic() - start_time) * 1000
 
         response_text = result.get('final_answer', '응답을 생성할 수 없습니다.')
-
-        # Convert response to string if it's a list (MessageContent format)
         if isinstance(response_text, list):
             response_text = ''.join(
                 item.get('text', '') if isinstance(item, dict) else str(item)
@@ -138,26 +218,32 @@ async def handle_user_prompt(request: PromptRequest):
         else:
             response_text = str(response_text) if response_text else '응답을 생성할 수 없습니다.'
 
-        logger.info("Agent response generated for user %s (%.0fms)", request.user_id, elapsed_ms)
-
-        return PromptResponse(
-            response=response_text,
-            user_id=request.user_id,
-            status="success"
-        )
+        logger.info("Agent response generated for user %s (%.0fms)", prompt_request.user_id, elapsed_ms)
+        return PromptResponse(response=response_text, user_id=prompt_request.user_id, status="success")
 
     except Exception as e:
         error_msg = f"Agent 실행 중 오류 발생: {str(e)}"
         logger.exception("Error processing prompt: %s", error_msg)
+        raise HTTPException(status_code=500, detail=error_msg)
 
-        raise HTTPException(
-            status_code=500,
-            detail=error_msg
-        )
 
 @app.get("/health")
 def health_check():
     return {"status": "ok", "jobs": scheduler_manager.list_jobs()}
+
+
+# 정적 파일 서빙 (프론트엔드 빌드 결과물)
+if os.path.isdir(_FRONTEND_DIST):
+    app.mount("/assets", StaticFiles(directory=os.path.join(_FRONTEND_DIST, "assets")), name="assets")
+
+    @app.get("/favicon.svg")
+    async def favicon():
+        return FileResponse(os.path.join(_FRONTEND_DIST, "favicon.svg"))
+
+    @app.get("/")
+    async def serve_ui():
+        return FileResponse(os.path.join(_FRONTEND_DIST, "index.html"))
+
 
 def start_server():
     port = int(os.getenv("SERVER_PORT", 5000))
