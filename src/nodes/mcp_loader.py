@@ -1,5 +1,6 @@
 import json
 import os
+from typing import Any
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from src.logger import get_logger
@@ -8,6 +9,9 @@ from src.state import AgentState
 logger = get_logger("mcp_loader")
 
 _tools_cache: list[dict] | None = None
+_registry_cache: dict[str, str] | None = None
+_definitions_cache: dict[str, Any] | None = None
+_mapping_cache: dict[str, str] | None = None
 
 # Google Gemini(langchain_google_genai)는 anyOf/oneOf를 지원하지 않고,
 # enum 값은 문자열만 허용한다. MCP 스키마를 LLM-호환 형식으로 정규화한다.
@@ -88,10 +92,45 @@ async def _load_all_tools() -> list[dict]:
     return all_tools
 
 
+def _build_registry(tools: list[dict]) -> tuple[dict[str, str], dict[str, Any], dict[str, str]]:
+    registry: dict[str, str] = {}
+    definitions: dict[str, Any] = {}
+    mapping: dict[str, str] = {}
+    conflicts: list[str] = []
+    for t in tools:
+        name = t["name"]
+        if name in registry:
+            conflicts.append(f"{name}: {registry[name]} vs {t['server']}")
+        else:
+            registry[name] = t["server"]
+            definitions[name] = {"description": t["description"], "input_schema": t["input_schema"]}
+            mapping[name] = name
+    if conflicts:
+        logger.warning("[mcp_loader] tool name conflicts detected (first server wins): %s", conflicts)
+    return registry, definitions, mapping
+
+
+async def preload_tools() -> None:
+    """서버 시작 시 MCP 도구를 미리 로드·캐싱한다."""
+    global _tools_cache, _registry_cache, _definitions_cache, _mapping_cache
+    if _tools_cache is not None:
+        return
+    _tools_cache = await _load_all_tools()
+    _registry_cache, _definitions_cache, _mapping_cache = _build_registry(_tools_cache)
+    logger.info("[mcp_loader] preloaded %d tools at startup", len(_tools_cache))
+
+
 async def mcp_loader_node(state: AgentState) -> dict:
-    global _tools_cache
+    global _tools_cache, _registry_cache, _definitions_cache, _mapping_cache
     cached = _tools_cache is not None
     if _tools_cache is None:
         _tools_cache = await _load_all_tools()
+    if _registry_cache is None:
+        _registry_cache, _definitions_cache, _mapping_cache = _build_registry(_tools_cache)
     logger.info("[mcp_loader] %d tools (%s)", len(_tools_cache), "cached" if cached else "loaded")
-    return {"mcp_tools": _tools_cache}
+    return {
+        "mcp_tools": _tools_cache,
+        "tool_registry": _registry_cache,
+        "tool_definitions": _definitions_cache,
+        "tool_mapping": _mapping_cache,
+    }

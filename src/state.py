@@ -19,6 +19,12 @@ class AgentState(TypedDict):
     active_skills: List[str]
     # MCP tool schemas loaded from .mcp.json (includes server routing info)
     mcp_tools: List[Dict[str, Any]]
+    # tool_name → server_name mapping (populated by mcp_loader)
+    tool_registry: Dict[str, str]
+    # tool_name → {description, input_schema} (populated by mcp_loader)
+    tool_definitions: Dict[str, Any]
+    # alias mapping for conflict resolution (populated by mcp_loader)
+    tool_mapping: Dict[str, str]
     # Tool names selected by tool_selector (cheap LLM pre-selection)
     selected_tool_names: List[str]
     # Error message if any

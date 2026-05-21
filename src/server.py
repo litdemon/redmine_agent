@@ -60,6 +60,8 @@ async def lifespan(app: FastAPI):
     from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
     async with AsyncSqliteSaver.from_conn_string(get_db_path()) as checkpointer:
+        from src.nodes.mcp_loader import preload_tools
+        await preload_tools()
         app.state.agent = create_agent(checkpointer, domain=RedmineDomainAdapter())
         logger.info("Agent initialized with AsyncSqliteSaver: %s", get_db_path())
 
