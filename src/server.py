@@ -156,7 +156,8 @@ async def redmine_webhook(request: Request, background_tasks: BackgroundTasks):
     issue_id = issue.get("id")
     subject = issue.get("subject", "")
 
-    logger.debug("Received webhook: action=%s issue=#%s subject=%s", action, issue_id, subject)
+    logger.info("[webhook] action=%s issue=#%s subject=%s payload=%s",
+                action, issue_id, subject, payload)
 
     if action == "opened":
         author_id = issue.get("author", {}).get("id")
