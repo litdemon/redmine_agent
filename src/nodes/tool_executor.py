@@ -1,4 +1,5 @@
 import os
+from collections import defaultdict
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from langchain_core.messages import ToolMessage
@@ -33,11 +34,20 @@ def _coerce_args(tool_name: str, args: dict) -> dict:
     return args
 
 
-async def _call_mcp_tool(server_name: str, tool_name: str, tool_args: dict) -> str:
+async def _run_server_batch(
+    server_name: str, calls: list[tuple[int, str, dict]]
+) -> list[tuple[int, str, str]]:
+    """단일 stdio 세션에서 같은 서버의 tool call을 순서대로 실행한다.
+
+    Returns: [(원본_인덱스, tool_name, result_or_error_str), ...]
+    """
     servers = _load_mcp_config()
     server_config = servers.get(server_name)
     if not server_config:
-        raise ValueError(f"MCP server '{server_name}' not found in config/mcp.json")
+        return [
+            (idx, name, f"MCP server '{server_name}' not found in config/mcp.json")
+            for idx, name, _ in calls
+        ]
 
     env = {k: os.path.expandvars(v) for k, v in server_config.get("env", {}).items()}
     server_params = StdioServerParameters(
@@ -46,51 +56,84 @@ async def _call_mcp_tool(server_name: str, tool_name: str, tool_args: dict) -> s
         env={**os.environ, **env},
     )
 
-    async with stdio_client(server_params) as (read, write):
-        async with ClientSession(read, write) as session:
-            await session.initialize()
-            result = await session.call_tool(tool_name, tool_args)
-
-            text_parts = []
-            for item in (result.content or []):
-                text_parts.append(item.text if hasattr(item, "text") else str(item))
-            content_text = "\n".join(text_parts)
-
-            if getattr(result, "isError", False):
-                raise RuntimeError(content_text or "Tool returned error without message")
-
-            return content_text
+    output: list[tuple[int, str, str]] = []
+    try:
+        async with stdio_client(server_params) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                for idx, tool_name, tool_args in calls:
+                    try:
+                        result = await session.call_tool(tool_name, tool_args)
+                        text_parts = [
+                            item.text if hasattr(item, "text") else str(item)
+                            for item in (result.content or [])
+                        ]
+                        content_text = "\n".join(text_parts)
+                        if getattr(result, "isError", False):
+                            output.append((idx, tool_name, f"Error: {content_text or 'Tool returned error'}"))
+                        else:
+                            output.append((idx, tool_name, content_text))
+                    except Exception as e:
+                        cause: BaseException = e
+                        while getattr(cause, "exceptions", None):
+                            cause = cause.exceptions[0]
+                        output.append((idx, tool_name, f"Error calling tool '{tool_name}': {cause}"))
+    except Exception as e:
+        # 세션 연결 자체 실패: 배치 전체 실패
+        cause = e
+        while getattr(cause, "exceptions", None):
+            cause = cause.exceptions[0]
+        output = [
+            (idx, name, f"Error connecting to server '{server_name}': {cause}")
+            for idx, name, _ in calls
+        ]
+    return output
 
 
 async def tool_executor_node(state: AgentState) -> dict:
     tool_calls = state.get("tool_calls", [])
-    mcp_tools = state.get("mcp_tools") or []
-    tool_to_server = {t["name"]: t["server"] for t in mcp_tools}
+    tool_registry = state.get("tool_registry") or {}
+
+    indexed_results: dict[int, str] = {}
+    # server_name → [(원본_인덱스, tool_name, coerced_args)]
+    server_batches: dict[str, list[tuple[int, str, dict]]] = defaultdict(list)
+
+    for i, call in enumerate(tool_calls):
+        tool_name = call["name"]
+        tool_args = _coerce_args(tool_name, call["args"])
+        logger.debug("[tool_executor] %s args=%s", tool_name, tool_args)
+
+        if tool_name in BUILTIN_TOOLS:
+            try:
+                content = BUILTIN_TOOLS[tool_name].invoke(tool_args)
+                logger.info("[tool_executor] %s → ok (builtin)", tool_name)
+                indexed_results[i] = str(content)
+            except Exception as e:
+                logger.warning("[tool_executor] %s → error: %s", tool_name, e)
+                indexed_results[i] = f"Error calling tool '{tool_name}': {e}"
+        else:
+            server_name = tool_registry.get(tool_name)
+            if server_name is None:
+                logger.warning("[tool_executor] %s → not in tool_registry", tool_name)
+                indexed_results[i] = f"Error: tool '{tool_name}' not found in tool_registry"
+            else:
+                server_batches[server_name].append((i, tool_name, tool_args))
+
+    # 서버별로 단일 stdio 세션에서 일괄 실행
+    for server_name, batch in server_batches.items():
+        batch_results = await _run_server_batch(server_name, batch)
+        for idx, tool_name, content in batch_results:
+            if content.startswith("Error"):
+                logger.warning("[tool_executor] %s → %s", tool_name, content[:120])
+            else:
+                logger.info("[tool_executor] %s → ok", tool_name)
+            indexed_results[idx] = content
 
     results = []
     messages = []
-
-    for call in tool_calls:
-        tool_name = call["name"]
-        tool_args = _coerce_args(tool_name, call["args"])
-        try:
-            if tool_name in BUILTIN_TOOLS:
-                content = BUILTIN_TOOLS[tool_name].invoke(tool_args)
-            else:
-                server_name = tool_to_server.get(tool_name, "redmine-mcp")
-                content = await _call_mcp_tool(server_name, tool_name, tool_args)
-            logger.info("[tool_executor] %s → ok", tool_name)
-            logger.debug("[tool_executor] %s args=%s", tool_name, tool_args)
-            results.append(content)
-            messages.append(ToolMessage(content=str(content), tool_call_id=call["id"]))
-        except Exception as e:
-            # ExceptionGroup(Python 3.11+): anyio/TaskGroup이 중첩으로 실제 원인을 감쌈 → 재귀 벗기기
-            cause: BaseException = e
-            while getattr(cause, "exceptions", None):
-                cause = cause.exceptions[0]
-            logger.warning("[tool_executor] %s → error: %s | args=%s", tool_name, cause, tool_args)
-            error_msg = f"Error calling tool '{tool_name}': {cause}"
-            results.append(error_msg)
-            messages.append(ToolMessage(content=error_msg, tool_call_id=call["id"]))
+    for i, call in enumerate(tool_calls):
+        content = indexed_results.get(i, f"Error: no result for call index {i}")
+        results.append(content)
+        messages.append(ToolMessage(content=str(content), tool_call_id=call["id"]))
 
     return {"tool_results": results, "messages": messages, "tool_calls": []}
