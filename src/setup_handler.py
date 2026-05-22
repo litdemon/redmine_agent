@@ -107,19 +107,20 @@ REPORT_PROJECT_IDS=2
 
 def interactive_setup_with_agent():
     """Agent 기반 대화형 설정"""
-    from src.agent import agent
+    import asyncio
+    from src.agent import create_agent
     from langchain_core.messages import HumanMessage
-    
+
     print("\n" + "="*70)
     print("🤖 Agent-Assisted Setup")
     print("="*70 + "\n")
-    
+
     missing_vars = check_missing_vars()
     print("📋 누락된 환경변수:\n")
     for var, desc in missing_vars.items():
         print(f"  • {var:<30} - {desc}")
     print()
-    
+
     setup_prompt = f"""
 다음 환경변수들을 설정해야 합니다:
 {chr(10).join([f'{var}: {desc}' for var, desc in missing_vars.items()])}
@@ -127,7 +128,7 @@ def interactive_setup_with_agent():
 각각이 무엇인지, 어디서 어떻게 얻는지 상세히 설명해주고,
 .env 파일에 추가할 정확한 형식을 보여줘.
     """
-    
+
     try:
         state = {
             "messages": [HumanMessage(content=setup_prompt)],
@@ -137,16 +138,22 @@ def interactive_setup_with_agent():
             "tool_results": [],
             "rag_context": "",
             "active_skills": [],
+            "mcp_tools": [],
+            "tool_registry": {},
+            "tool_definitions": {},
+            "tool_mapping": {},
+            "selected_tool_names": [],
+            "forbidden_tools": [],
             "error": None,
-            "final_answer": None
+            "final_answer": None,
         }
-        
-        result = agent.invoke(state)
+
+        result = asyncio.run(create_agent().ainvoke(state))
         print("\n" + "="*70)
         print("Agent 가이드:")
         print("="*70)
         print(result.get('final_answer', ''))
-        
+
     except Exception as e:
         print(f"⚠️ Agent 실행 오류: {e}")
         print_rule_based_guide()

@@ -21,7 +21,11 @@ async def _human_input_async(user_input=None):
         "rag_context": "",
         "active_skills": [],
         "mcp_tools": [],
+        "tool_registry": {},
+        "tool_definitions": {},
+        "tool_mapping": {},
         "selected_tool_names": [],
+        "forbidden_tools": [],
         "error": None,
         "final_answer": None,
     }

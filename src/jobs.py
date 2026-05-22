@@ -27,7 +27,11 @@ async def _run_agent_task_async(
         "rag_context": "",
         "active_skills": [],
         "mcp_tools": [],
+        "tool_registry": {},
+        "tool_definitions": {},
+        "tool_mapping": {},
         "selected_tool_names": [],
+        "forbidden_tools": [],
         "error": None,
         "final_answer": None,
     }

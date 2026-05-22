@@ -112,7 +112,11 @@ async def chat_endpoint(chat_request: ChatRequest, request: Request):
         "rag_context": "",
         "active_skills": [],
         "mcp_tools": [],
+        "tool_registry": {},
+        "tool_definitions": {},
+        "tool_mapping": {},
         "selected_tool_names": [],
+        "forbidden_tools": [],
         "error": None,
         "final_answer": None,
     }
@@ -198,9 +202,13 @@ async def handle_user_prompt(prompt_request: PromptRequest, request: Request):
             "rag_context": "",
             "active_skills": [],
             "mcp_tools": [],
+            "tool_registry": {},
+            "tool_definitions": {},
+            "tool_mapping": {},
             "selected_tool_names": [],
+            "forbidden_tools": [],
             "error": None,
-            "final_answer": None
+            "final_answer": None,
         }
 
         start_time = time.monotonic()
