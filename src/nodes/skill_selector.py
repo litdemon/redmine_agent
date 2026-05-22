@@ -41,7 +41,8 @@ def _keyword_fallback(message: str, index: dict) -> tuple[str, list[dict]]:
 
     for skill in index["all"]:
         if skill["name"] not in seen:
-            if any(kw.lower() in msg_lower for kw in skill.get("keywords", [])):
+            kws = (skill.get("trigger_conditions") or {}).get("keywords", [])
+            if any(kw.lower() in msg_lower for kw in kws):
                 seen.add(skill["name"])
                 matched.append(skill)
 
@@ -97,7 +98,15 @@ async def skill_selector_node(state: AgentState) -> dict:
         logger.info("[skill_selector] intent=%s, skills=%s (fallback)",
                     intent, [s["name"] for s in matched_skills])
 
+    # 활성 스킬의 policy.forbidden_tools를 합산 → tool_executor에서 실행 전 검증
+    forbidden: list[str] = list({
+        tool
+        for s in matched_skills
+        for tool in (s.get("policy") or {}).get("forbidden_tools", [])
+    })
+
     return {
         "intent": intent,
         "active_skills": [_format_skill(s) for s in matched_skills],
+        "forbidden_tools": forbidden,
     }

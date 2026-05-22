@@ -27,6 +27,8 @@ class AgentState(TypedDict):
     tool_mapping: Dict[str, str]
     # Tool names selected by tool_selector (cheap LLM pre-selection)
     selected_tool_names: List[str]
+    # Tools forbidden by active skill policies (populated by skill_selector)
+    forbidden_tools: List[str]
     # Error message if any
     error: Optional[str]
     # Final answer to be returned to the user

@@ -97,6 +97,7 @@ async def _run_server_batch(
 async def tool_executor_node(state: AgentState) -> dict:
     tool_calls = state.get("tool_calls", [])
     tool_registry = state.get("tool_registry") or {}
+    forbidden_tools = set(state.get("forbidden_tools") or [])
 
     indexed_results: dict[int, str] = {}
     # server_name → [(원본_인덱스, tool_name, coerced_args)]
@@ -104,8 +105,15 @@ async def tool_executor_node(state: AgentState) -> dict:
 
     for i, call in enumerate(tool_calls):
         tool_name = call["name"]
+        base = tool_name.split("__", 1)[-1]
         tool_args = _coerce_args(tool_name, call["args"])
         logger.debug("[tool_executor] %s args=%s", tool_name, tool_args)
+
+        # 활성 스킬 policy에서 금지된 도구 실행 차단
+        if tool_name in forbidden_tools or base in forbidden_tools:
+            logger.warning("[tool_executor] %s → blocked by skill policy (forbidden_tools)", tool_name)
+            indexed_results[i] = f"Error: tool '{tool_name}' is forbidden by active skill policy"
+            continue
 
         if tool_name in BUILTIN_TOOLS:
             try:
