@@ -103,15 +103,20 @@ def _build_registry(tools: list[dict]) -> tuple[dict[str, str], dict[str, Any], 
     registry: dict[str, str] = {}
     definitions: dict[str, Any] = {}
     mapping: dict[str, str] = {}
+    duplicates: list[str] = []
     for t in tools:
         name = t["name"]  # already namespaced: server__tool_name
         if name in registry:
-            # 네임스페이싱 후에는 중복이 발생해서는 안 됨 (설정 오류 의심)
-            logger.warning("[mcp_loader] duplicate namespaced tool name '%s', skipping", name)
+            duplicates.append(f"{name!r}  (servers: {registry[name]!r} vs {t['server']!r})")
         else:
             registry[name] = t["server"]
             definitions[name] = {"description": t["description"], "input_schema": t["input_schema"]}
             mapping[name] = name
+    if duplicates:
+        raise RuntimeError(
+            "[mcp_loader] Duplicate namespaced tool names — fix server names in config/mcp.json "
+            "so each server produces unique prefixes:\n" + "\n".join(f"  • {d}" for d in duplicates)
+        )
     return registry, definitions, mapping
 
 
