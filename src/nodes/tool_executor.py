@@ -19,12 +19,14 @@ BUILTIN_TOOLS = {
 
 def _coerce_args(tool_name: str, args: dict) -> dict:
     """LLM이 잘못된 타입으로 전달하는 인자를 MCP 스키마에 맞게 변환한다."""
+    # 네임스페이스 접두어 제거 후 원래 도구명으로 검사 (예: redmine_mcp__issues_update → issues_update)
+    base = tool_name.split("__", 1)[-1]
     args = dict(args)
     # redmine-mcp: *_update / *_get / *_delete 계열은 id를 string으로 요구
-    if tool_name.endswith(("_update", "_get", "_delete")) and "id" in args:
+    if base.endswith(("_update", "_get", "_delete")) and "id" in args:
         args["id"] = str(args["id"])
     # memory-mcp: add_observations의 contents는 배열이어야 함
-    if tool_name == "add_observations" and "observations" in args:
+    if base == "add_observations" and "observations" in args:
         fixed = []
         for obs in args["observations"]:
             if isinstance(obs.get("contents"), str):
@@ -62,8 +64,10 @@ async def _run_server_batch(
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 for idx, tool_name, tool_args in calls:
+                    # 네임스페이스 접두어 제거 후 MCP 서버에 전달 (예: redmine_mcp__issues_list → issues_list)
+                    mcp_name = tool_name.split("__", 1)[-1]
                     try:
-                        result = await session.call_tool(tool_name, tool_args)
+                        result = await session.call_tool(mcp_name, tool_args)
                         text_parts = [
                             item.text if hasattr(item, "text") else str(item)
                             for item in (result.content or [])

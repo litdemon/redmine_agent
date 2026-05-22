@@ -109,7 +109,11 @@ async def tool_selector_node(state: AgentState) -> dict:
     except Exception as e:
         logger.warning("[tool_selector] LLM failed (%s), using intent fallback", e)
         fallback = _INTENT_TOOL_GROUPS.get(intent, set())
-        selected_names = [t["name"] for t in selectable if t["name"] in fallback]
+        # 네임스페이스 접두어를 제거한 base name으로 fallback 그룹과 매칭
+        selected_names = [
+            t["name"] for t in selectable
+            if t["name"].split("__", 1)[-1] in fallback
+        ]
         logger.info("[tool_selector] %d → %d tools selected (fallback)",
                     len(selectable), len(selected_names))
 

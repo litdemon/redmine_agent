@@ -57,6 +57,12 @@ def _load_mcp_config() -> dict:
         return json.load(f).get("mcpServers", {})
 
 
+def _make_namespaced_name(server_name: str, tool_name: str) -> str:
+    """서버명을 접두어로 붙인 네임스페이스 도구명을 반환한다. (예: redmine_mcp__issues_list)"""
+    prefix = server_name.replace("-", "_")
+    return f"{prefix}__{tool_name}"
+
+
 async def _fetch_server_tools(server_name: str, server_config: dict) -> list[dict]:
     env = {k: os.path.expandvars(v) for k, v in server_config.get("env", {}).items()}
     server_params = StdioServerParameters(
@@ -72,7 +78,8 @@ async def _fetch_server_tools(server_name: str, server_config: dict) -> list[dic
             for tool in result.tools:
                 tools.append({
                     "server": server_name,
-                    "name": tool.name,
+                    "name": _make_namespaced_name(server_name, tool.name),
+                    "original_name": tool.name,
                     "description": tool.description or "",
                     "input_schema": _sanitize_schema(tool.inputSchema),
                 })
@@ -96,17 +103,15 @@ def _build_registry(tools: list[dict]) -> tuple[dict[str, str], dict[str, Any], 
     registry: dict[str, str] = {}
     definitions: dict[str, Any] = {}
     mapping: dict[str, str] = {}
-    conflicts: list[str] = []
     for t in tools:
-        name = t["name"]
+        name = t["name"]  # already namespaced: server__tool_name
         if name in registry:
-            conflicts.append(f"{name}: {registry[name]} vs {t['server']}")
+            # 네임스페이싱 후에는 중복이 발생해서는 안 됨 (설정 오류 의심)
+            logger.warning("[mcp_loader] duplicate namespaced tool name '%s', skipping", name)
         else:
             registry[name] = t["server"]
             definitions[name] = {"description": t["description"], "input_schema": t["input_schema"]}
             mapping[name] = name
-    if conflicts:
-        logger.warning("[mcp_loader] tool name conflicts detected (first server wins): %s", conflicts)
     return registry, definitions, mapping
 
 
