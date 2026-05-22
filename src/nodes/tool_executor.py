@@ -1,5 +1,6 @@
 import os
 from collections import defaultdict
+from contextlib import AsyncExitStack
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from langchain_core.messages import ToolMessage
@@ -15,6 +16,45 @@ BUILTIN_TOOLS = {
     "save_skill": save_skill,
     "manage_schedule": manage_schedule,
 }
+
+# 프로세스 레벨 MCP 세션 캐시: server_name → (AsyncExitStack, ClientSession)
+_session_pool: dict[str, tuple[AsyncExitStack, ClientSession]] = {}
+
+
+async def _get_session(server_name: str, server_config: dict) -> ClientSession | None:
+    """캐시된 세션을 반환하거나 새로 연결한다."""
+    if server_name in _session_pool:
+        return _session_pool[server_name][1]
+    env = {k: os.path.expandvars(v) for k, v in server_config.get("env", {}).items()}
+    params = StdioServerParameters(
+        command=server_config["command"],
+        args=server_config.get("args", []),
+        env={**os.environ, **env},
+    )
+    stack = AsyncExitStack()
+    try:
+        read, write = await stack.enter_async_context(stdio_client(params))
+        session = await stack.enter_async_context(ClientSession(read, write))
+        await session.initialize()
+        _session_pool[server_name] = (stack, session)
+        logger.info("[tool_executor] session opened: %s", server_name)
+        return session
+    except Exception as e:
+        await stack.aclose()
+        logger.warning("[tool_executor] connect failed '%s': %s", server_name, e)
+        return None
+
+
+async def _invalidate_session(server_name: str) -> None:
+    """캐시에서 세션을 제거하고 리소스를 정리한다."""
+    entry = _session_pool.pop(server_name, None)
+    if entry:
+        stack, _ = entry
+        try:
+            await stack.aclose()
+        except Exception:
+            pass
+        logger.debug("[tool_executor] session closed: %s", server_name)
 
 
 def _coerce_args(tool_name: str, args: dict) -> dict:
@@ -39,8 +79,9 @@ def _coerce_args(tool_name: str, args: dict) -> dict:
 async def _run_server_batch(
     server_name: str, calls: list[tuple[int, str, dict]]
 ) -> list[tuple[int, str, str]]:
-    """단일 stdio 세션에서 같은 서버의 tool call을 순서대로 실행한다.
+    """캐시된 세션에서 같은 서버의 tool call을 순서대로 실행한다.
 
+    세션이 끊겼으면 1회 재연결 후 실패한 call을 재시도한다.
     Returns: [(원본_인덱스, tool_name, result_or_error_str), ...]
     """
     servers = _load_mcp_config()
@@ -51,46 +92,53 @@ async def _run_server_batch(
             for idx, name, _ in calls
         ]
 
-    env = {k: os.path.expandvars(v) for k, v in server_config.get("env", {}).items()}
-    server_params = StdioServerParameters(
-        command=server_config["command"],
-        args=server_config.get("args", []),
-        env={**os.environ, **env},
-    )
-
+    session = await _get_session(server_name, server_config)
     output: list[tuple[int, str, str]] = []
-    try:
-        async with stdio_client(server_params) as (read, write):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                for idx, tool_name, tool_args in calls:
-                    # 네임스페이스 접두어 제거 후 MCP 서버에 전달 (예: redmine_mcp__issues_list → issues_list)
-                    mcp_name = tool_name.split("__", 1)[-1]
-                    try:
-                        result = await session.call_tool(mcp_name, tool_args)
-                        text_parts = [
-                            item.text if hasattr(item, "text") else str(item)
-                            for item in (result.content or [])
-                        ]
-                        content_text = "\n".join(text_parts)
-                        if getattr(result, "isError", False):
-                            output.append((idx, tool_name, f"Error: {content_text or 'Tool returned error'}"))
-                        else:
-                            output.append((idx, tool_name, content_text))
-                    except Exception as e:
-                        cause: BaseException = e
-                        while getattr(cause, "exceptions", None):
-                            cause = cause.exceptions[0]
-                        output.append((idx, tool_name, f"Error calling tool '{tool_name}': {cause}"))
-    except Exception as e:
-        # 세션 연결 자체 실패: 배치 전체 실패
-        cause = e
-        while getattr(cause, "exceptions", None):
-            cause = cause.exceptions[0]
-        output = [
-            (idx, name, f"Error connecting to server '{server_name}': {cause}")
-            for idx, name, _ in calls
-        ]
+
+    for idx, tool_name, tool_args in calls:
+        mcp_name = tool_name.split("__", 1)[-1]
+        if session is None:
+            output.append((idx, tool_name, f"Error connecting to server '{server_name}'"))
+            continue
+        try:
+            result = await session.call_tool(mcp_name, tool_args)
+            text_parts = [
+                item.text if hasattr(item, "text") else str(item)
+                for item in (result.content or [])
+            ]
+            content_text = "\n".join(text_parts)
+            if getattr(result, "isError", False):
+                output.append((idx, tool_name, f"Error: {content_text or 'Tool returned error'}"))
+            else:
+                output.append((idx, tool_name, content_text))
+        except Exception as e:
+            cause: BaseException = e
+            while getattr(cause, "exceptions", None):
+                cause = cause.exceptions[0]
+            # 세션 오류로 판단 → 캐시 무효화 후 1회 재연결
+            logger.warning("[tool_executor] '%s' session error, reconnecting: %s", server_name, cause)
+            await _invalidate_session(server_name)
+            session = await _get_session(server_name, server_config)
+            if session is None:
+                output.append((idx, tool_name, f"Error calling tool '{tool_name}': {cause}"))
+                continue
+            try:
+                result = await session.call_tool(mcp_name, tool_args)
+                text_parts = [
+                    item.text if hasattr(item, "text") else str(item)
+                    for item in (result.content or [])
+                ]
+                content_text = "\n".join(text_parts)
+                if getattr(result, "isError", False):
+                    output.append((idx, tool_name, f"Error: {content_text or 'Tool returned error'}"))
+                else:
+                    output.append((idx, tool_name, content_text))
+            except Exception as e2:
+                cause2: BaseException = e2
+                while getattr(cause2, "exceptions", None):
+                    cause2 = cause2.exceptions[0]
+                output.append((idx, tool_name, f"Error calling tool '{tool_name}': {cause2}"))
+
     return output
 
 
