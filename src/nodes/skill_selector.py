@@ -54,7 +54,7 @@ def _keyword_fallback(message: str, index: dict) -> tuple[str, list[dict]]:
     return intent, matched
 
 
-def skill_selector_node(state: AgentState) -> dict:
+async def skill_selector_node(state: AgentState) -> dict:
     messages = state.get("messages") or []
     message = messages[-1].content if messages else ""
 
@@ -71,7 +71,7 @@ def skill_selector_node(state: AgentState) -> dict:
         llm = get_cheap_llm()
         intent_options = "|".join(INTENT_DESCRIPTIONS.keys())
         prompt = _SYSTEM.format(skill_list=skill_list, intent_options=intent_options)
-        response = llm.invoke([
+        response = await llm.ainvoke([
             {"role": "system", "content": prompt},
             {"role": "user", "content": message},
         ])

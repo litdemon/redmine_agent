@@ -61,7 +61,7 @@ Respond with JSON only — no explanation, no markdown fences:
 {{"tools": ["tool_name_1", "tool_name_2"]}}"""
 
 
-def tool_selector_node(state: AgentState) -> dict:
+async def tool_selector_node(state: AgentState) -> dict:
     mcp_tools = state.get("mcp_tools") or []
     if not mcp_tools:
         return {"selected_tool_names": []}
@@ -95,7 +95,7 @@ def tool_selector_node(state: AgentState) -> dict:
             skill_names=", ".join(skill_names) or "none",
             tool_list=tool_list,
         )
-        response = llm.invoke([
+        response = await llm.ainvoke([
             {"role": "system", "content": prompt},
             {"role": "user", "content": "Select tools now."},
         ])

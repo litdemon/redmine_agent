@@ -1,10 +1,12 @@
+import asyncio
 import sys
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import MemorySaver
 from src.agent import create_agent
 from src.domains.redmine import RedmineDomainAdapter
 
-def human_input(user_input=None):
+
+async def _human_input_async(user_input=None):
     print("Redmine Task Management Agent (CLI)")
     print("Type 'exit' to quit.")
 
@@ -21,7 +23,7 @@ def human_input(user_input=None):
         "mcp_tools": [],
         "selected_tool_names": [],
         "error": None,
-        "final_answer": None
+        "final_answer": None,
     }
 
     while True:
@@ -32,7 +34,7 @@ def human_input(user_input=None):
 
         state["messages"].append(HumanMessage(content=user_input))
 
-        result = agent.invoke(
+        result = await agent.ainvoke(
             state,
             config={"configurable": {"thread_id": "cli-session"}},
         )
@@ -43,3 +45,9 @@ def human_input(user_input=None):
             print(f"\nAgent: {state['final_answer']}")
         elif state.get("error"):
             print(f"\nError: {state['error']}")
+
+        user_input = None
+
+
+def human_input(user_input=None):
+    asyncio.run(_human_input_async(user_input))

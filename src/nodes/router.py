@@ -50,7 +50,7 @@ def _build_system_prompt() -> str:
     )
 
 
-def _classify_with_groq(message: str) -> str:
+async def _classify_with_groq(message: str) -> str:
     from langchain_groq import ChatGroq
     model = os.getenv("GROQ_ROUTER_MODEL", "llama-3.1-8b-instant")
     llm = ChatGroq(
@@ -59,7 +59,7 @@ def _classify_with_groq(message: str) -> str:
         temperature=0,
         max_tokens=20,
     )
-    response = llm.invoke([
+    response = await llm.ainvoke([
         {"role": "system", "content": _build_system_prompt()},
         {"role": "user", "content": message},
     ])
@@ -81,13 +81,13 @@ def _classify_with_keywords(message: str) -> str:
     return "unknown"
 
 
-def router_node(state: AgentState) -> dict:
+async def router_node(state: AgentState) -> dict:
     last_message = state["messages"][-1].content
     groq_api_key = os.getenv("GROQ_API_KEY", "").strip()
 
     if groq_api_key:
         try:
-            intent = _classify_with_groq(last_message)
+            intent = await _classify_with_groq(last_message)
             logger.debug("groq: '%s' → %s", last_message[:60], intent)
             method = "groq"
         except Exception as e:
