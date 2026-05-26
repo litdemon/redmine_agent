@@ -3,7 +3,7 @@ import os
 import time
 import uuid
 from contextlib import asynccontextmanager
-from typing import List
+from typing import Dict, List
 from fastapi import FastAPI, Request, BackgroundTasks, HTTPException, Cookie
 from fastapi.responses import StreamingResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -33,6 +33,14 @@ _NODE_STATUS = {
 
 
 # Pydantic models for API
+class ConfigStatusResponse(BaseModel):
+    ok: bool
+    missing: Dict[str, str]
+    provider: str
+    model: str
+    redmine_url: str
+
+
 class PromptRequest(BaseModel):
     prompt: str
     user_id: str = "web_user"
@@ -58,12 +66,23 @@ async def lifespan(app: FastAPI):
     from src.agent import create_agent
     from src.domains.redmine import RedmineDomainAdapter
     from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+    from src.setup_handler import check_missing_vars
+
+    missing = check_missing_vars()
+    if missing:
+        for var, desc in missing.items():
+            logger.warning("[startup] 필수 설정 누락: %s (%s)", var, desc)
+
+    app.state.agent = None
 
     async with AsyncSqliteSaver.from_conn_string(get_db_path()) as checkpointer:
         from src.nodes.mcp_loader import preload_tools
         await preload_tools()
-        app.state.agent = create_agent(checkpointer, domain=RedmineDomainAdapter())
-        logger.info("Agent initialized with AsyncSqliteSaver: %s", get_db_path())
+        try:
+            app.state.agent = create_agent(checkpointer, domain=RedmineDomainAdapter())
+            logger.info("Agent initialized with AsyncSqliteSaver: %s", get_db_path())
+        except Exception as e:
+            logger.error("[startup] 에이전트 초기화 실패: %s", e)
 
         try:
             scheduler_manager.start()
@@ -90,9 +109,27 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Redmine Task Management Agent API", lifespan=lifespan)
 
 
+@app.get("/api/config-status", response_model=ConfigStatusResponse)
+def config_status():
+    from src.setup_handler import check_missing_vars
+    missing = check_missing_vars()
+    return ConfigStatusResponse(
+        ok=len(missing) == 0,
+        missing=missing,
+        provider=os.getenv("LLM_PROVIDER", ""),
+        model=os.getenv("LLM_MODEL", ""),
+        redmine_url=os.getenv("REDMINE_URL", ""),
+    )
+
+
 @app.post("/chat")
 async def chat_endpoint(chat_request: ChatRequest, request: Request):
     """SSE 스트리밍 채팅 엔드포인트 (웹 UI용)"""
+    if getattr(request.app.state, "agent", None) is None:
+        raise HTTPException(
+            status_code=503,
+            detail="에이전트가 초기화되지 않았습니다. 필수 설정을 확인하세요: GET /api/config-status",
+        )
     from langchain_core.messages import HumanMessage, AIMessage
 
     history_messages = []

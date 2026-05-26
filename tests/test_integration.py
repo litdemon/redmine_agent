@@ -96,5 +96,38 @@ class TestAgentEndToEnd(unittest.TestCase):
         self.assertEqual(result.get("final_answer"), "이슈 목록을 조회했습니다.")
 
 
+class TestConfigStatusEndpoint(unittest.TestCase):
+    """/api/config-status 엔드포인트 검증"""
+
+    def _get_client(self):
+        from fastapi.testclient import TestClient
+        from src.server import app
+        return TestClient(app, raise_server_exceptions=False)
+
+    @patch.dict("os.environ", {
+        "LLM_PROVIDER": "google", "LLM_MODEL": "gemini-2.0-flash",
+        "GEMINI_API_KEY": "test_key",
+        "REDMINE_URL": "http://localhost:3000", "REDMINE_API_KEY": "test_redmine_key",
+    })
+    def test_config_status_ok(self):
+        client = self._get_client()
+        resp = client.get("/api/config-status")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["missing"], {})
+        self.assertEqual(data["provider"], "google")
+
+    @patch("src.setup_handler.check_missing_vars",
+           return_value={"REDMINE_API_KEY": "Redmine API 키"})
+    def test_config_status_missing_redmine_key(self, _mock):
+        client = self._get_client()
+        resp = client.get("/api/config-status")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertFalse(data["ok"])
+        self.assertIn("REDMINE_API_KEY", data["missing"])
+
+
 if __name__ == "__main__":
     unittest.main()
