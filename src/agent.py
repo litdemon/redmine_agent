@@ -2,8 +2,10 @@ from langgraph.graph import StateGraph, END
 from src.state import AgentState
 from src.nodes.skill_selector import skill_selector_node
 from src.nodes.mcp_loader import mcp_loader_node
+from src.nodes.rag import rag_node
 from src.nodes.tool_selector import tool_selector_node
 from src.nodes.llm import llm_node
+from src.nodes.approval_gate import approval_gate_node
 from src.nodes.tool_executor import tool_executor_node
 
 
@@ -12,8 +14,10 @@ def create_agent(checkpointer=None, domain=None):
 
     workflow.add_node("skill_selector", skill_selector_node)
     workflow.add_node("mcp_loader", mcp_loader_node)
+    workflow.add_node("rag", rag_node)
     workflow.add_node("tool_selector", tool_selector_node)
     workflow.add_node("llm", llm_node)
+    workflow.add_node("approval_gate", approval_gate_node)
     workflow.add_node("tool_executor", tool_executor_node)
 
     short_circuit: dict = {}
@@ -44,10 +48,16 @@ def create_agent(checkpointer=None, domain=None):
         routing_map,
     )
 
-    workflow.add_edge("mcp_loader", "tool_selector")
+    workflow.add_edge("mcp_loader", "rag")
+    workflow.add_edge("rag", "tool_selector")
     workflow.add_edge("tool_selector", "llm")
 
     def should_continue(state: AgentState):
+        if state.get("tool_calls"):
+            return "approval_gate"
+        return END
+
+    def route_after_approval(state: AgentState):
         if state.get("tool_calls"):
             return "tool_executor"
         return END
@@ -55,6 +65,12 @@ def create_agent(checkpointer=None, domain=None):
     workflow.add_conditional_edges(
         "llm",
         should_continue,
+        {"approval_gate": "approval_gate", END: END},
+    )
+
+    workflow.add_conditional_edges(
+        "approval_gate",
+        route_after_approval,
         {"tool_executor": "tool_executor", END: END},
     )
 

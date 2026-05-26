@@ -163,5 +163,35 @@ class TestToolSelectorNode(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["selected_tool_names"], [])
 
 
+class TestApprovalGateNode(unittest.IsolatedAsyncioTestCase):
+    """approval_gate_node: 파괴적 도구 차단 / 확인 키워드 통과 검증"""
+
+    def _make_state(self, tool_names: list[str], message: str = "삭제해줘") -> dict:
+        from langchain_core.messages import HumanMessage
+        return {
+            "messages": [HumanMessage(content=message)],
+            "tool_calls": [{"name": n, "args": {}, "id": f"id_{i}"} for i, n in enumerate(tool_names)],
+        }
+
+    async def test_non_destructive_passes(self):
+        from src.nodes.approval_gate import approval_gate_node
+        state = self._make_state(["redmine__issues_update", "redmine__issues_get"])
+        result = await approval_gate_node(state)
+        self.assertEqual(result, {})
+
+    async def test_destructive_blocked_without_confirm(self):
+        from src.nodes.approval_gate import approval_gate_node
+        state = self._make_state(["redmine__issues_delete"])
+        result = await approval_gate_node(state)
+        self.assertEqual(result["tool_calls"], [])
+        self.assertIn("차단", result["final_answer"])
+
+    async def test_destructive_allowed_with_confirm(self):
+        from src.nodes.approval_gate import approval_gate_node
+        state = self._make_state(["redmine__issues_delete"], message="confirm 이슈 삭제해줘")
+        result = await approval_gate_node(state)
+        self.assertEqual(result, {})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,5 @@
 import os
+import time
 from collections import defaultdict
 from contextlib import AsyncExitStack
 from mcp import ClientSession, StdioServerParameters
@@ -9,6 +10,8 @@ from src.state import AgentState
 from src.tools.redmine_tools import save_skill
 from src.tools.schedule_tools import manage_schedule
 from src.nodes.mcp_loader import _load_mcp_config
+from src.credential_manager import credential_manager
+from src.tracer import log_tool_execution
 
 logger = get_logger("tool_executor")
 
@@ -25,11 +28,10 @@ async def _get_session(server_name: str, server_config: dict) -> ClientSession |
     """캐시된 세션을 반환하거나 새로 연결한다."""
     if server_name in _session_pool:
         return _session_pool[server_name][1]
-    env = {k: os.path.expandvars(v) for k, v in server_config.get("env", {}).items()}
     params = StdioServerParameters(
         command=server_config["command"],
         args=server_config.get("args", []),
-        env={**os.environ, **env},
+        env=credential_manager.build_server_env(server_config),
     )
     stack = AsyncExitStack()
     try:
@@ -164,12 +166,17 @@ async def tool_executor_node(state: AgentState) -> dict:
             continue
 
         if tool_name in BUILTIN_TOOLS:
+            t0 = time.monotonic()
             try:
                 content = BUILTIN_TOOLS[tool_name].invoke(tool_args)
+                elapsed = (time.monotonic() - t0) * 1000
                 logger.info("[tool_executor] %s → ok (builtin)", tool_name)
+                log_tool_execution(tool_name, elapsed, ok=True)
                 indexed_results[i] = str(content)
             except Exception as e:
+                elapsed = (time.monotonic() - t0) * 1000
                 logger.warning("[tool_executor] %s → error: %s", tool_name, e)
+                log_tool_execution(tool_name, elapsed, ok=False)
                 indexed_results[i] = f"Error calling tool '{tool_name}': {e}"
         else:
             server_name = tool_registry.get(tool_name)
@@ -181,12 +188,16 @@ async def tool_executor_node(state: AgentState) -> dict:
 
     # 서버별로 단일 stdio 세션에서 일괄 실행
     for server_name, batch in server_batches.items():
+        t_batch = time.monotonic()
         batch_results = await _run_server_batch(server_name, batch)
         for idx, tool_name, content in batch_results:
-            if content.startswith("Error"):
-                logger.warning("[tool_executor] %s → %s", tool_name, content[:120])
-            else:
+            ok = not content.startswith("Error")
+            elapsed = (time.monotonic() - t_batch) * 1000
+            if ok:
                 logger.info("[tool_executor] %s → ok", tool_name)
+            else:
+                logger.warning("[tool_executor] %s → %s", tool_name, content[:120])
+            log_tool_execution(tool_name, elapsed, ok=ok)
             indexed_results[idx] = content
 
     results = []

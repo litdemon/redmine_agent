@@ -5,6 +5,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from src.logger import get_logger
 from src.state import AgentState
+from src.credential_manager import credential_manager
 
 logger = get_logger("mcp_loader")
 
@@ -64,11 +65,10 @@ def _make_namespaced_name(server_name: str, tool_name: str) -> str:
 
 
 async def _fetch_server_tools(server_name: str, server_config: dict) -> list[dict]:
-    env = {k: os.path.expandvars(v) for k, v in server_config.get("env", {}).items()}
     server_params = StdioServerParameters(
         command=server_config["command"],
         args=server_config.get("args", []),
-        env={**os.environ, **env},
+        env=credential_manager.build_server_env(server_config),
     )
     tools = []
     async with stdio_client(server_params) as (read, write):

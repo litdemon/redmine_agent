@@ -2,6 +2,7 @@ import json
 from src.logger import get_logger
 from src.state import AgentState
 from src.factory.llm_factory import get_cheap_llm
+from src.tracer import log_tool_selection
 
 logger = get_logger("tool_selector")
 
@@ -106,6 +107,7 @@ async def tool_selector_node(state: AgentState) -> dict:
         selected_names = [n for n in (data.get("tools") or []) if isinstance(n, str)]
         logger.info("[tool_selector] %d → %d tools selected (llm)",
                     len(selectable), len(selected_names))
+        log_tool_selection(intent, selected_names, "llm")
     except Exception as e:
         logger.warning("[tool_selector] LLM failed (%s), using intent fallback", e)
         fallback = _INTENT_TOOL_GROUPS.get(intent, set())
@@ -116,6 +118,7 @@ async def tool_selector_node(state: AgentState) -> dict:
         ]
         logger.info("[tool_selector] %d → %d tools selected (fallback)",
                     len(selectable), len(selected_names))
+        log_tool_selection(intent, selected_names, "fallback")
 
     # memory 도구는 항상 포함 (순서 보존, 중복 제거)
     all_selected = list(dict.fromkeys(selected_names + memory_names))
