@@ -1,11 +1,43 @@
 import asyncio
 import os
+import requests
 from datetime import date
 from langchain_core.messages import HumanMessage
 from src.logger import get_logger
 from src.checkpointer import get_db_path
 
 logger = get_logger("jobs")
+
+_QA_CATEGORY_ID = 11
+_QA_ASSIGNEE_ID = 10
+_QA_STATUS_ID = 4  # 검증
+
+
+def auto_qa_transition(issue_id: str) -> None:
+    """개발 완료(done_ratio=100) 감지 시 이슈를 QA 범주·담당자·상태로 자동 전환한다.
+
+    에이전트를 거치지 않고 Redmine REST API를 직접 호출하므로 루프가 발생하지 않는다.
+    """
+    redmine_url = os.getenv("REDMINE_URL", "").rstrip("/")
+    api_key = os.getenv("REDMINE_API_KEY", "")
+    if not redmine_url or not api_key:
+        logger.warning("[auto_qa] 환경변수 미설정, QA 전환 건너뜀: issue #%s", issue_id)
+        return
+    url = f"{redmine_url}/issues/{issue_id}.json"
+    payload = {"issue": {
+        "category_id": _QA_CATEGORY_ID,
+        "assigned_to_id": _QA_ASSIGNEE_ID,
+        "status_id": _QA_STATUS_ID,
+        "notes": "자동 QA 전환: 개발 완료(done_ratio=100) 감지",
+    }}
+    headers = {"X-Redmine-API-Key": api_key, "Content-Type": "application/json"}
+    try:
+        resp = requests.put(url, json=payload, headers=headers, timeout=10)
+        resp.raise_for_status()
+        logger.info("[auto_qa] issue #%s → QA 전환 완료 (category=%d, assignee=%d)",
+                    issue_id, _QA_CATEGORY_ID, _QA_ASSIGNEE_ID)
+    except Exception as e:
+        logger.warning("[auto_qa] issue #%s QA 전환 실패: %s", issue_id, e)
 
 
 async def _run_agent_task_async(
@@ -95,9 +127,24 @@ def on_webhook_issue_created(issue_id: str, subject: str, issue_data: dict | Non
     run_agent_task(prompt, thread_id=f"issue-{issue_id}")
 
 
+def _is_done_ratio_completed(details: list) -> bool:
+    """journal.details에 done_ratio → 100 변경이 포함되어 있으면 True."""
+    return any(
+        d.get("property") == "attr" and d.get("name") == "done_ratio" and d.get("new_value") == "100"
+        for d in details
+    )
+
+
 def on_webhook_issue_updated(issue_id: str, subject: str, journal: dict):
     """이슈 업데이트 시 실행되는 작업"""
     changes = journal.get("details", [])
+
+    # 외부(타 사용자)가 done_ratio=100으로 변경 → QA 자동 전환
+    if _is_done_ratio_completed(changes):
+        logger.info("[jobs] issue #%s done_ratio=100 감지 → QA 자동 전환", issue_id)
+        auto_qa_transition(issue_id)
+        return
+
     change_summary = ", ".join(
         f"{c.get('name')}: {c.get('old_value')} → {c.get('new_value')}"
         for c in changes if c.get("property") == "attr"

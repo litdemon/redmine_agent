@@ -96,6 +96,52 @@ class TestAgentEndToEnd(unittest.TestCase):
         self.assertEqual(result.get("final_answer"), "이슈 목록을 조회했습니다.")
 
 
+class TestAutoQaTransition(unittest.TestCase):
+    """auto_qa_transition: done_ratio=100 감지 및 QA 전환 검증"""
+
+    def test_is_done_ratio_completed_true(self):
+        from src.jobs import _is_done_ratio_completed
+        details = [{"property": "attr", "name": "done_ratio", "old_value": "50", "new_value": "100"}]
+        self.assertTrue(_is_done_ratio_completed(details))
+
+    def test_is_done_ratio_completed_false(self):
+        from src.jobs import _is_done_ratio_completed
+        details = [{"property": "attr", "name": "done_ratio", "old_value": "0", "new_value": "50"}]
+        self.assertFalse(_is_done_ratio_completed(details))
+
+    @patch("src.jobs.requests.put")
+    @patch.dict("os.environ", {"REDMINE_URL": "http://redmine.test", "REDMINE_API_KEY": "testkey"})
+    def test_auto_qa_transition_calls_redmine_api(self, mock_put):
+        from src.jobs import auto_qa_transition
+        mock_put.return_value = MagicMock(status_code=200)
+        mock_put.return_value.raise_for_status = MagicMock()
+        auto_qa_transition("42")
+        mock_put.assert_called_once()
+        call_kwargs = mock_put.call_args
+        payload = call_kwargs[1]["json"]["issue"]
+        self.assertEqual(payload["category_id"], 11)
+        self.assertEqual(payload["assigned_to_id"], 10)
+        self.assertEqual(payload["status_id"], 4)
+
+    @patch("src.jobs.auto_qa_transition")
+    def test_webhook_updated_triggers_qa_on_done_ratio_100(self, mock_qa):
+        from src.jobs import on_webhook_issue_updated
+        journal = {"details": [
+            {"property": "attr", "name": "done_ratio", "old_value": "80", "new_value": "100"}
+        ]}
+        on_webhook_issue_updated("42", "테스트 이슈", journal)
+        mock_qa.assert_called_once_with("42")
+
+    @patch("src.jobs.run_agent_task")
+    def test_webhook_updated_skips_qa_on_partial_progress(self, mock_run):
+        from src.jobs import on_webhook_issue_updated
+        journal = {"details": [
+            {"property": "attr", "name": "done_ratio", "old_value": "0", "new_value": "50"}
+        ]}
+        on_webhook_issue_updated("42", "테스트 이슈", journal)
+        mock_run.assert_called_once()  # 일반 에이전트 처리로 전달
+
+
 class TestConfigStatusEndpoint(unittest.TestCase):
     """/api/config-status 엔드포인트 검증"""
 

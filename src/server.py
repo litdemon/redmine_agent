@@ -214,6 +214,12 @@ async def redmine_webhook(request: Request, background_tasks: BackgroundTasks):
         journal_user_id = journal.get("user", {}).get("id")
         agent_id = get_agent_info()["id"]
         if agent_id and journal_user_id == agent_id:
+            # 에이전트가 done_ratio=100으로 완료 처리했으면 QA 자동 전환
+            from src.jobs import auto_qa_transition, _is_done_ratio_completed
+            details = journal.get("details", [])
+            if _is_done_ratio_completed(details):
+                logger.info("[webhook] agent completed issue #%s → QA 자동 전환", issue_id)
+                background_tasks.add_task(auto_qa_transition, issue_id)
             logger.debug("Skipping webhook: issue #%s updated by agent", issue_id)
             return {"status": "skipped", "reason": "agent_updated"}
         background_tasks.add_task(on_webhook_issue_updated, issue_id, subject, journal)
