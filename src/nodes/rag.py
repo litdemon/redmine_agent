@@ -129,7 +129,12 @@ def rag_node(state: AgentState):
             payload = r.get("payload") or {}
             source = payload.get("source") or payload.get("url") or "unknown"
             text = payload.get("text") or payload.get("content") or ""
-            parts.append(f"[source={source} score={score:.3f}] {text[:500]}")
+            metadata = payload.get("metadata") or {
+                k: v for k, v in payload.items()
+                if k not in {"source", "url", "text", "content"}
+            }
+            metadata_text = f" metadata={metadata}" if metadata else ""
+            parts.append(f"[source={source} score={score:.3f}{metadata_text}] {text[:500]}")
 
         rag_context = "\n".join(parts)
         logger.info("[rag] %d results from '%s'", len(results), collection)
