@@ -5,3 +5,7 @@ __pycache__/
 *.pyc
 jobs.sqlite
 qdrant_data/
+
+*.log
+config/mcp.json
+checkpoints.db
