@@ -1,3 +1,4 @@
+import inspect
 from langgraph.graph import StateGraph, END
 from src.state import AgentState
 from src.nodes.skill_selector import skill_selector_node
@@ -7,23 +8,37 @@ from src.nodes.tool_selector import tool_selector_node
 from src.nodes.llm import llm_node
 from src.nodes.approval_gate import approval_gate_node
 from src.nodes.tool_executor import tool_executor_node
+from src.tracer import log_node_input, log_node_output, trace_node
+
+
+def _instrument_node(name, node_fn):
+    async def wrapped(state):
+        log_node_input(name, state)
+        async with trace_node(name):
+            result = node_fn(state)
+            if inspect.isawaitable(result):
+                result = await result
+        log_node_output(name, result)
+        return result
+
+    return wrapped
 
 
 def create_agent(checkpointer=None, domain=None):
     workflow = StateGraph(AgentState)
 
-    workflow.add_node("skill_selector", skill_selector_node)
-    workflow.add_node("mcp_loader", mcp_loader_node)
-    workflow.add_node("rag", rag_node)
-    workflow.add_node("tool_selector", tool_selector_node)
-    workflow.add_node("llm", llm_node)
-    workflow.add_node("approval_gate", approval_gate_node)
-    workflow.add_node("tool_executor", tool_executor_node)
+    workflow.add_node("skill_selector", _instrument_node("skill_selector", skill_selector_node))
+    workflow.add_node("mcp_loader", _instrument_node("mcp_loader", mcp_loader_node))
+    workflow.add_node("rag", _instrument_node("rag", rag_node))
+    workflow.add_node("tool_selector", _instrument_node("tool_selector", tool_selector_node))
+    workflow.add_node("llm", _instrument_node("llm", llm_node))
+    workflow.add_node("approval_gate", _instrument_node("approval_gate", approval_gate_node))
+    workflow.add_node("tool_executor", _instrument_node("tool_executor", tool_executor_node))
 
     short_circuit: dict = {}
     if domain is not None:
         for name, fn in domain.extra_nodes().items():
-            workflow.add_node(name, fn)
+            workflow.add_node(name, _instrument_node(name, fn))
             workflow.add_edge(name, END)
         short_circuit = domain.short_circuit_intents()
         from src.nodes.router import register_intents, register_keyword_rules
